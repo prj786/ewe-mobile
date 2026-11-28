@@ -587,6 +587,8 @@ pub async fn sync(
     let base = cache_base();
     if reachable {
         if let Ok(Some(list)) = apps_live(bus, dev_id).await {
+            // FEATURE-RICH C8: the phone's own Watch here (runcommand.rs)
+            crate::runcommand::ensure(bus, dev_id).await;
             match write_cache(&base, dev_id, dev_name, &list) {
                 Ok(rows) => {
                     let show = launcher_setting().await;

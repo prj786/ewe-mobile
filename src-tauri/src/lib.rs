@@ -15,6 +15,10 @@
 //!   ewe-mobile --open-app <package> [--here|--phone]
 //!   ewe-mobile --screen        the phone's screen in a window (scrcpy)
 //!   ewe-mobile --adb-status    the debugging link
+//!   ewe-mobile --send <path|url>...   to the phone (send.rs, FEATURE-RICH C7)
+//!   ewe-mobile --send-text <text>     into the phone's clipboard
+//!   ewe-mobile --watch-here           the phone's video, here (watch.rs, C8)
+//!   ewe-mobile --watch-on-phone       what plays here, on the phone
 //!
 //! Every verb prints JSON and exits 0, like every ewe tool; the four of
 //! `docs/ECOSYSTEM.md` C3 open no window and never start kdeconnectd.
@@ -28,8 +32,11 @@ mod crash;
 mod events;
 mod kdc;
 mod pointer;
+mod runcommand;
 mod screen;
+mod send;
 mod tools;
+mod watch;
 
 use std::sync::Mutex;
 
@@ -105,6 +112,11 @@ fn show_main(app: &AppHandle) {
 pub fn run() {
     crash::log_panics();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // FEATURE-RICH C7/C8 (send.rs, watch.rs) — first: `--send-text` may carry any text
+    if let Some(line) = send::headless(&args).or_else(|| watch::headless(&args)) {
+        println!("{line}");
+        return;
+    }
     if args.iter().any(|a| a == "--version" || a == "-V") {
         println!("{}", tools::version_json());
         return;
@@ -187,6 +199,7 @@ pub fn run() {
             kdc::media,
             kdc::media_action,
             kdc::media_set,
+            watch::watch_here,
             kdc::share_files,
             kdc::share_pick,
             kdc::share_text,

@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# A stand-in xdg-open for tests: records what it was asked to open.
+{ printf 'xdg-open'; printf ' [%s]' "$@"; printf '\n'; } >> "${FAKE_EVENTS:-/dev/null}"
+exit 0

@@ -258,6 +258,56 @@ they never change with the labels.
 starts it on any method call, and a test run on a private bus would become a
 new device on your network.
 
+### Send to the phone, and Watch here (docs/FEATURE-RICH.md, C7 and C8)
+
+```
+ewe-mobile --send <path|url>... [--device <id>]
+    {"ok":true,"device":"<id>","name":"Pixel 9 Pro XL","sent":["<as given>"],"failed":[{"target":"…","error":"not-a-file|bad-url"}]}
+ewe-mobile --send-text <text> [--device <id>]          (lands in the phone's clipboard)
+    {"ok":true,"device":"<id>","name":"Pixel 9 Pro XL"}
+    errors: no-device, away, nothing-to-send
+
+ewe-mobile --watch-here [--device <id>]                (the phone's video, here)
+    {"ok":true,"via":"web","url":"https://www.youtube.com/watch?v=<id>&t=<s>","title":"…"}
+    {"ok":true,"via":"screen"}
+    {"ok":false,"error":"cannot-move","via":"search","url":"<YouTube's search>","message":"…"}
+    errors: no-device, away, nothing-playing, cannot-move
+ewe-mobile --watch-on-phone [--device <id>]            (what plays here, on the phone)
+    {"ok":true,"url":"…","player":"…"}
+    errors: no-device, away, nothing-playing, no-url
+```
+
+- **`--send`**: a path is an existing regular file (relative to the working
+  folder; a `file://` URL works too) and goes through the phone's
+  `share.shareUrls`; an `http(s)` link goes through `share.shareUrl` and opens
+  on the phone. A folder or a missing file is `not-a-file`, any other URL
+  `bad-url`; nothing valid at all is `nothing-to-send`. After `--`, every
+  argument is a file name. Files, Viewer, Player and the browser run this
+  from their **Send to <phone>** menu items.
+- **`--watch-here`** (and the Media page's **Watch here**): YouTube and
+  YouTube Music are found on YouTube's search page by the phone's title and
+  channel (curl, 8 s; the page's `ytInitialData` read as data, both the
+  `videoRenderer` and the newer `lockupViewModel` results), the phone is
+  paused, and the video opens in the browser (`ewe-browser open`, else
+  `xdg-open`) one second past where the phone was. Anything else — or a
+  video that can't be told apart — opens the phone's mirrored screen when the
+  debugging link is up (the sound plays here); without the link, YouTube's
+  search page opens instead, and other players can't move.
+- **`--watch-on-phone`**: the playing MPRIS player here (else the newest
+  paused one; never kdeconnectd's copy of the phone's own player) — its
+  `xesam:url`, or for the ewe browser (Chromium sends no URL) the audible tab
+  of `ewe-browser tabs` — goes to the phone through `share.shareUrl` at its
+  position (YouTube `t=<s>`, Vimeo `#t=<s>s`), then pauses here. Nothing to
+  move: the phone is pinged "Nothing on <this PC> can move to the phone".
+- **The phone's own Watch here** runs `--watch-on-phone` through
+  kdeconnectd's runcommand plugin: whenever ewe Mobile sees a paired phone
+  running ewe Mobile for Android, it merges the key `ewe-watch-on-phone` into
+  `~/.config/kdeconnect/<device>/kdeconnect_runcommand/config` (QSettings INI,
+  `@ByteArray(<JSON>)`, written byte for byte as Qt writes it; every other
+  command kept) and emits `org.kde.kdeconnect.config.configChanged` on
+  `/kdeconnect/<device>/kdeconnect_runcommand` so the daemon re-reads it.
+  Nothing is written when the entry is already there.
+
 ## Develop
 
 ```
@@ -271,6 +321,9 @@ tests/remote.sh                   # a private bus: the Remote page's calls, as t
 tests/smoke.sh                    # the built binary's --version / --status / C3 verbs on an empty bus
 tests/apps.sh                     # a private bus: a stand-in daemon serving the C1 fixture, a fake adb and
                                   #   scrcpy on PATH; the Rust side end to end, then the binary's C3 verbs
+tests/send.sh                     # a private bus: --send, --send-text, --watch-here, --watch-on-phone and the
+                                  #   runcommand entry against stand-ins (daemon, players, curl, ewe-browser);
+                                  #   PySide6 reads the runcommand file back
 cargo clippy --all-targets -- -D warnings && cargo fmt --check
 ```
 
@@ -301,6 +354,12 @@ cd src-tauri
 cargo test live_reads   -- --ignored --nocapture   # device, notifications, threads, contacts, media
 cargo test live_signals -- --ignored --nocapture   # a conversation's messages, as signals
 ```
+
+Two more fetch YouTube (nothing is sent anywhere): `cargo test live_search
+-- --ignored --nocapture` searches for a public video the way Watch here does,
+and `EWE_MOBILE_YT_PAGE=page.html cargo test a_whole_saved_page -- --ignored
+--nocapture` reads a search page saved by hand — for when YouTube changes its
+page again.
 
 `src/tokens.css` and `src/components.css` are copies of `ewe/design/` — never
 edit them here.
