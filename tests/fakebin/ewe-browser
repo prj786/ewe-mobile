@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# A stand-in ewe-browser for tests: `status` (running, pid FAKE_BROWSER_PID),
+# `tabs` (FAKE_BROWSER_TABS, a file of `ewe-browser tabs` JSON), `open`
+# (recorded in FAKE_EVENTS; FAKE_BROWSER_FAIL=1 answers ok:false).
+case "$1" in
+  status) printf '{"ok":true,"running":true,"version":"0.9.0-beta","pid":%s,"windows":1,"tabs":3}\n' "${FAKE_BROWSER_PID:-4242}" ;;
+  tabs) cat "${FAKE_BROWSER_TABS:-/dev/null}" ;;
+  open)
+    shift
+    { printf 'ewe-browser open'; printf ' [%s]' "$@"; printf '\n'; } >> "${FAKE_EVENTS:-/dev/null}"
+    if [ -n "${FAKE_BROWSER_FAIL:-}" ]; then echo '{"ok":false,"error":"not running"}'; else echo '{"ok":true,"opened":1}'; fi ;;
+  *) echo '{"ok":false,"error":"unknown verb"}' ;;
+esac
+exit 0

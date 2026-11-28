@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# A stand-in curl for tests: never touches the network. Records its argv
+# (one line, each argument in brackets) in FAKE_EVENTS; answers a YouTube
+# search with FAKE_CURL_PAGE (default: the saved search page);
+# FAKE_CURL_FAIL=1 fails like a timeout.
+{ printf 'curl'; printf ' [%s]' "$@"; printf '\n'; } >> "${FAKE_EVENTS:-/dev/null}"
+[ -n "${FAKE_CURL_FAIL:-}" ] && { echo "curl: (28) Operation timed out" >&2; exit 28; }
+url=""
+while [ $# -gt 0 ]; do [ "$1" = "--url" ] && url="$2"; shift; done
+case "$url" in
+  https://www.youtube.com/results\?search_query=*)
+    cat "${FAKE_CURL_PAGE:-$(dirname "$0")/../fixtures/yt-search.html}" ;;
+  *) echo "fake curl: no page for $url" >&2; exit 22 ;;
+esac

@@ -10,6 +10,9 @@ it takes the daemon's name.
   log file       every triggerCommand key is appended here, one per line
   --stock        the phone runs the stock app: no remotecommands object at all
 
+Also share, mprisremote and ping on the device, and more — see
+standin_extras.py (STANDIN_CALL_LOG, STANDIN_MEDIA, STANDIN_AWAY).
+
 The device: id abc123, name "Pixel 9", paired and in reach, type phone.
 Sending SIGUSR1 makes it emit `commandsChanged` with a one-app list.
 """
@@ -96,5 +99,9 @@ device = Device(bus, DEV)
 rc = None if stock else RemoteCommands(bus, DEV + "/remotecommands")
 if rc is not None:
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, lambda *_: (rc.change(), True)[1])
+# share, mprisremote, ping, the phone's player, configChanged (tests/send.sh)
+sys.dont_write_bytecode = True
+sys.path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__)))
+extras = __import__("standin_extras").start(bus, Device, DEV)
 print("stand-in up", flush=True)
 GLib.MainLoop().run()
