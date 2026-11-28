@@ -228,7 +228,7 @@ ewe-mobile --send-text <text> [--device <id>]          (lands in the phone's cli
     errors: no-device, away, nothing-to-send
 
 ewe-mobile --watch-here [--device <id>]                (the phone's video, here)
-    {"ok":true,"via":"web","url":"https://www.youtube.com/watch?v=<id>&t=<s>","title":"…"}
+    {"ok":true,"via":"web","url":"https://www.youtube.com/watch?v=<id>&t=<s>","title":"…","paused":true}
     {"ok":true,"via":"screen"}
     {"ok":false,"error":"cannot-move","via":"search","url":"<YouTube's search>","message":"…"}
     errors: no-device, away, nothing-playing, cannot-move
@@ -244,15 +244,20 @@ ewe-mobile --watch-on-phone [--device <id>]            (what plays here, on the 
   `bad-url`; nothing valid at all is `nothing-to-send`. After `--`, every
   argument is a file name. Files, Viewer, Player and the browser run this
   from their **Send to <phone>** menu items.
-- **`--watch-here`** (and the Media page's **Watch here**): YouTube and
-  YouTube Music are found on YouTube's search page by the phone's title and
-  channel (curl, 8 s; the page's `ytInitialData` read as data, both the
-  `videoRenderer` and the newer `lockupViewModel` results), the phone is
-  paused, and the video opens in the browser (`ewe-browser open`, else
-  `xdg-open`) one second past where the phone was. Anything else — or a
-  video that can't be told apart — opens the phone's mirrored screen when the
-  debugging link is up (the sound plays here); without the link, YouTube's
-  search page opens instead, and other players can't move.
+- **`--watch-here`** (and the Media page's **Watch here**): for YouTube and
+  YouTube Music the phone is paused first; the video is found on YouTube's
+  search page by the phone's title and channel (curl, 8 s; the page's
+  `ytInitialData` read as data, both the `videoRenderer` and the newer
+  `lockupViewModel` results; a result whose title only *contains* the
+  phone's counts only on the phone's own channel) and opens in the browser
+  (`ewe-browser open`; `xdg-open` only when the ewe browser is missing or
+  says no — one still busy is taken as opening) where the phone stopped. A
+  phone that refuses the pause plays on: the answer says `"paused":false`
+  and the page starts a second past its position. When nothing moves, the
+  phone plays on. Anything else — or a video that can't be told apart —
+  opens the phone's mirrored screen when the debugging link is up (the sound
+  plays here); without the link, YouTube's search page opens instead, and
+  other players can't move.
 - **`--watch-on-phone`**: the playing MPRIS player here (else the newest
   paused one; never kdeconnectd's copy of the phone's own player) — its
   `xesam:url`, or for the ewe browser (Chromium sends no URL) the audible tab
@@ -264,7 +269,8 @@ ewe-mobile --watch-on-phone [--device <id>]            (what plays here, on the 
   running ewe Mobile for Android, it merges the key `ewe-watch-on-phone` into
   `~/.config/kdeconnect/<device>/kdeconnect_runcommand/config` (QSettings INI,
   `@ByteArray(<JSON>)`, written byte for byte as Qt writes it; every other
-  command kept) and emits `org.kde.kdeconnect.config.configChanged` on
+  command kept; a symlinked file is written through to its target with its
+  mode kept) and emits `org.kde.kdeconnect.config.configChanged` on
   `/kdeconnect/<device>/kdeconnect_runcommand` so the daemon re-reads it.
   Nothing is written when the entry is already there.
 

@@ -122,6 +122,8 @@ done
 [ "$(json 'v["ok"] and v["sent"]==["notes.txt"]' < "$work/out/send-dashes.json")" = True ] && ok "--send -- <file>: after --, names are files" || bad "$(cat "$work/out/send-dashes.json")"
 
 # ── C8, phone → PC: --watch-here ────────────────────────────────────────────
+# the stand-in phone stops 3 s after it was read (64 s → 67 s), as a phone
+# that plays on until it hears does
 case_ wh-yt "$YT" none -- --watch-here
 case_ wh-ytm "$YTM" none -- --watch-here --device abc123
 case_ wh-yt-lockup "$YT" none FAKE_CURL_PAGE="$repo/tests/fixtures/yt-search-lockup.html" -- --watch-here
@@ -133,44 +135,66 @@ case_ wh-spotify "$SPOTIFY" none FAKE_ADB_OFFLINE=1 -- --watch-here
 case_ wh-nothing '{"player":"","title":""}' none -- --watch-here
 case_ wh-away "$YT" none STANDIN_AWAY=1 -- --watch-here
 case_ wh-nobrowser "$YT" none FAKE_BROWSER_FAIL=1 -- --watch-here
+case_ wh-nopause "$YT" none STANDIN_PAUSE_FAILS=1 -- --watch-here
+case_ wh-paused "${YT/\"isPlaying\":true/\"isPlaying\":false}" none -- --watch-here
+case_ wh-slow "$YT" none FAKE_BROWSER_HANG=1 -- --watch-here
 
-for c in wh-yt wh-ytm wh-yt-lockup wh-unknown-adb wh-unknown wh-offline wh-spotify-adb wh-spotify wh-nothing wh-away wh-nobrowser; do
+for c in wh-yt wh-ytm wh-yt-lockup wh-unknown-adb wh-unknown wh-offline wh-spotify-adb wh-spotify wh-nothing wh-away wh-nobrowser wh-nopause wh-paused wh-slow; do
   [ "$(wc -l < "$work/out/$c.json")" -eq 1 ] || bad "$c: not one line: $(cat "$work/out/$c.json")"
 done
-url='https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=65'
-[ "$(json "v=={'ok':True,'via':'web','url':'$url','title':'Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)'}" < "$work/out/wh-yt.json")" = True ] \
-  && ok "--watch-here (YouTube): via web, the video at 64 s + 1" || bad "wh-yt: $(cat "$work/out/wh-yt.json")"
-# the order: the search, the pause on the phone, then the page here
-order="$(calls wh-yt | sed -E 's/^(curl|ewe-browser open|xdg-open).*/\1/; s/^\{"call": "([a-zA-Z]+)".*/\1/')"
-[ "$(printf '%s\n' "$order" | tr '\n' ' ')" = "curl sendAction ewe-browser open " ] \
-  && calls wh-yt | grep -qxF '{"call": "sendAction", "sig": "s", "action": "Pause"}' \
-  && calls wh-yt | grep -qxF "ewe-browser open [$url]" \
-  && ok "… the phone paused first, then ewe-browser open <url>" || bad "wh-yt order: $(calls wh-yt)"
+# what happened, in order: Pause/Play (the phone), curl, open (ewe-browser), xdg-open
+steps() {
+  calls "$1" | python3 -I -c '
+import json, sys
+out = []
+for l in sys.stdin:
+    if l.startswith("{"):
+        v = json.loads(l)
+        if v.get("call") == "sendAction": out.append(v["action"])
+    else:
+        out.append({"curl": "curl", "ewe-browser": "open", "xdg-open": "xdg-open"}[l.split()[0]])
+print(" ".join(out))'
+}
+url='https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=67'
+title='Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)'
+[ "$(json "v=={'ok':True,'via':'web','url':'$url','title':'$title','paused':True}" < "$work/out/wh-yt.json")" = True ] \
+  && ok "--watch-here (YouTube): via web, the video where the phone really stopped (67 s), paused" || bad "wh-yt: $(cat "$work/out/wh-yt.json")"
+[ "$(steps wh-yt)" = "Pause curl open" ] && calls wh-yt | grep -qxF "ewe-browser open [$url]" \
+  && ok "… the phone paused first, then the search, then ewe-browser open <url>" || bad "wh-yt steps: $(steps wh-yt) — $(calls wh-yt)"
 c="$(calls wh-yt | grep '^curl')"
 [[ "$c" == *"[--max-time] [8]"* && "$c" == *"[--url] [https://www.youtube.com/results?search_query=Rick+Astley+-+Never+Gonna+Give+You+Up+%28Official+Video%29+%284K+Remaster%29+Rick+Astley]"* && "$c" == *"[--proto] [=https]"* && "$c" == *"[--globoff]"* ]] \
   && ok "… curl: argv, 8 s, https only, no globbing, the title and channel percent-encoded" || bad "curl argv: $c"
-[ "$(json "v['ok'] and v['via']=='web' and v['url']=='https://music.youtube.com/watch?v=3BFTio5296w&t=6'" < "$work/out/wh-ytm.json")" = True ] \
+[ "$(json "v['ok'] and v['via']=='web' and v['url']=='https://music.youtube.com/watch?v=3BFTio5296w&t=8'" < "$work/out/wh-ytm.json")" = True ] \
   && ok "--watch-here (YouTube Music): music.youtube.com, the remaster by its own title" || bad "wh-ytm: $(cat "$work/out/wh-ytm.json")"
 [ "$(json "v['ok'] and v['via']=='web' and v['url']=='$url'" < "$work/out/wh-yt-lockup.json")" = True ] \
   && ok "--watch-here on the newer page format (lockupViewModel): the same video" || bad "wh-yt-lockup: $(cat "$work/out/wh-yt-lockup.json")"
-[ "$(json 'v=={"ok":True,"via":"screen"}' < "$work/out/wh-unknown-adb.json")" = True ] \
-  && ! calls wh-unknown-adb | grep -q sendAction && grep -q "^SDL_APP_ID=ewe-mobile-screen$" "$work/out/wh-unknown-adb.scrcpy" \
-  && ok "--watch-here (YouTube, no such video, adb up): the mirror, phone not paused" || bad "wh-unknown-adb: $(cat "$work/out/wh-unknown-adb.json") $(calls wh-unknown-adb)"
+[ "$(json 'v=={"ok":True,"via":"screen"}' < "$work/out/wh-unknown-adb.json")" = True ] && [ "$(steps wh-unknown-adb)" = "Pause curl Play" ] \
+  && grep -q "^SDL_APP_ID=ewe-mobile-screen$" "$work/out/wh-unknown-adb.scrcpy" \
+  && ok "--watch-here (YouTube, no such video, adb up): the phone plays on, the mirror" || bad "wh-unknown-adb: $(cat "$work/out/wh-unknown-adb.json") $(steps wh-unknown-adb)"
 s='https://www.youtube.com/results?search_query=How+sheep+are+sheared+Wool+Works'
 [ "$(json "v['ok'] is False and v['error']=='cannot-move' and v['via']=='search' and v['url']=='$s' and bool(v['message'])" < "$work/out/wh-unknown.json")" = True ] \
-  && calls wh-unknown | grep -qxF "ewe-browser open [$s]" && ! calls wh-unknown | grep -q sendAction \
-  && ok "--watch-here (YouTube, no such video, no adb): cannot-move, the search opened here" || bad "wh-unknown: $(cat "$work/out/wh-unknown.json") $(calls wh-unknown)"
-[ "$(json "v['error']=='cannot-move' and v['via']=='search'" < "$work/out/wh-offline.json")" = True ] \
-  && ok "--watch-here (YouTube unreachable, no adb): the search page" || bad "wh-offline: $(cat "$work/out/wh-offline.json")"
-[ "$(json 'v=={"ok":True,"via":"screen"}' < "$work/out/wh-spotify-adb.json")" = True ] && ! calls wh-spotify-adb | grep -q "^curl" \
+  && [ "$(steps wh-unknown)" = "Pause curl Play open" ] && calls wh-unknown | grep -qxF "ewe-browser open [$s]" \
+  && ok "--watch-here (YouTube, no such video, no adb): the phone plays on, cannot-move, the search here" || bad "wh-unknown: $(cat "$work/out/wh-unknown.json") $(steps wh-unknown)"
+[ "$(json "v['error']=='cannot-move' and v['via']=='search'" < "$work/out/wh-offline.json")" = True ] && [ "$(steps wh-offline)" = "Pause curl Play open" ] \
+  && ok "--watch-here (YouTube unreachable, no adb): the phone plays on, the search page" || bad "wh-offline: $(cat "$work/out/wh-offline.json") $(steps wh-offline)"
+[ "$(json 'v=={"ok":True,"via":"screen"}' < "$work/out/wh-spotify-adb.json")" = True ] && [ -z "$(steps wh-spotify-adb)" ] \
   && grep -q "^SDL_APP_ID=ewe-mobile-screen$" "$work/out/wh-spotify-adb.scrcpy" \
-  && ok "--watch-here (Spotify, adb up): the mirror, no search" || bad "wh-spotify-adb: $(cat "$work/out/wh-spotify-adb.json")"
+  && ok "--watch-here (Spotify, adb up): the mirror; no pause, no search" || bad "wh-spotify-adb: $(cat "$work/out/wh-spotify-adb.json") $(steps wh-spotify-adb)"
 [ "$(json 'v["ok"] is False and v["error"]=="cannot-move" and "via" not in v and "YouTube" in v["message"]' < "$work/out/wh-spotify.json")" = True ] \
-  && [ -z "$(calls wh-spotify | grep -v '^{"call": "' || true)" ] && ok "--watch-here (Spotify, no adb): cannot-move, nothing opened" || bad "wh-spotify: $(cat "$work/out/wh-spotify.json") $(calls wh-spotify)"
+  && [ -z "$(steps wh-spotify)" ] && ok "--watch-here (Spotify, no adb): cannot-move, nothing done" || bad "wh-spotify: $(cat "$work/out/wh-spotify.json") $(steps wh-spotify)"
 [ "$(json 'v["error"]=="nothing-playing"' < "$work/out/wh-nothing.json")" = True ] && ok "--watch-here with nothing playing: nothing-playing" || bad "$(cat "$work/out/wh-nothing.json")"
 [ "$(json 'v["error"]=="away"' < "$work/out/wh-away.json")" = True ] && [ -z "$(calls wh-away)" ] && ok "--watch-here, phone away: away, nothing done" || bad "$(cat "$work/out/wh-away.json") $(calls wh-away)"
-[ "$(json "v['ok'] and v['via']=='web'" < "$work/out/wh-nobrowser.json")" = True ] && calls wh-nobrowser | grep -qxF "xdg-open [$url]" \
-  && ok "--watch-here, ewe-browser says no: xdg-open" || bad "wh-nobrowser: $(cat "$work/out/wh-nobrowser.json") $(calls wh-nobrowser)"
+[ "$(json "v['ok'] and v['via']=='web'" < "$work/out/wh-nobrowser.json")" = True ] && [ "$(steps wh-nobrowser)" = "Pause curl open xdg-open" ] \
+  && calls wh-nobrowser | grep -qxF "xdg-open [$url]" \
+  && ok "--watch-here, ewe-browser says no: xdg-open" || bad "wh-nobrowser: $(cat "$work/out/wh-nobrowser.json") $(steps wh-nobrowser)"
+[ "$(json "v=={'ok':True,'via':'web','url':'https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=65','title':'$title','paused':False}" < "$work/out/wh-nopause.json")" = True ] \
+  && [ "$(steps wh-nopause)" = "Pause curl open" ] \
+  && ok "--watch-here, the phone refuses Pause: still opens (read again, + 1 s), says paused: false" || bad "wh-nopause: $(cat "$work/out/wh-nopause.json") $(steps wh-nopause)"
+[ "$(json "v['ok'] and v['paused'] is True and v['url']=='https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=64'" < "$work/out/wh-paused.json")" = True ] \
+  && [ "$(steps wh-paused)" = "curl open" ] \
+  && ok "--watch-here, already paused on the phone: no Pause sent, its exact position" || bad "wh-paused: $(cat "$work/out/wh-paused.json") $(steps wh-paused)"
+[ "$(json "v['ok'] and v['via']=='web'" < "$work/out/wh-slow.json")" = True ] && [ "$(steps wh-slow)" = "Pause curl open" ] \
+  && ok "--watch-here, ewe-browser still busy at the time limit: taken as opening, no xdg-open (no second page)" || bad "wh-slow: $(cat "$work/out/wh-slow.json") $(steps wh-slow)"
 
 # ── C8, PC → phone: --watch-on-phone ────────────────────────────────────────
 case_ wop-browser '{}' browser -- --watch-on-phone --device abc123

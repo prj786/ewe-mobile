@@ -1,15 +1,18 @@
 //! **Watch here**, both ways (FEATURE-RICH C8).
 //!
 //! Phone → PC, `--watch-here` and the Media page's button: what the phone's
-//! player shows moves to this computer. YouTube (and YouTube Music) is found
-//! on YouTube's search page by the title and channel the phone reports and
-//! opened in the browser at the phone's position, the phone paused first;
+//! player shows moves to this computer. YouTube (and YouTube Music): the
+//! phone is paused first, the video found on YouTube's search page by the
+//! title and channel the phone reports, and opened in the browser where the
+//! phone stopped (when nothing moves, the phone plays on);
 //! anything else (or a video that cannot be told apart) opens the phone's
 //! mirrored screen when the debugging link is up — the sound plays here.
 //!
 //! ```text
 //! ewe-mobile --watch-here [--device <id>]
-//!   {"ok":true,"via":"web","url":"https://www.youtube.com/watch?v=<id>&t=<s>","title":"…"}
+//!   {"ok":true,"via":"web","url":"https://www.youtube.com/watch?v=<id>&t=<s>","title":"…","paused":true}
+//!     ("paused":false: the phone refused Pause and plays on; the page then
+//!      starts a second past the phone's position, read again just before)
 //!   {"ok":true,"via":"screen"}
 //!   {"ok":false,"error":"cannot-move","via":"search","url":"<the search>","message":"…"}
 //!   errors: no-device, away, nothing-playing, cannot-move
@@ -319,7 +322,8 @@ fn norm_channel(s: &str) -> String {
 
 /// The video the phone plays: the first result whose title is the phone's
 /// — the one on the phone's channel if several are; failing that, the first
-/// result if its title contains the phone's; else none.
+/// result if its title contains the phone's AND it is on the phone's channel
+/// (a short title is part of many others); else none.
 pub fn pick<'a>(results: &'a [Video], title: &str, artist: &str) -> Option<&'a Video> {
     let t = norm(title);
     if t.is_empty() {
@@ -336,7 +340,9 @@ pub fn pick<'a>(results: &'a [Video], title: &str, artist: &str) -> Option<&'a V
     if let Some(v) = same.first() {
         return Some(v);
     }
-    results.first().filter(|v| norm(&v.title).contains(&t))
+    results
+        .first()
+        .filter(|v| !a.is_empty() && norm_channel(&v.channel) == a && norm(&v.title).contains(&t))
 }
 
 /// The language this computer reads, as an `Accept-Language` header.
@@ -418,33 +424,81 @@ async fn fetch(url: &str) -> Result<String, String> {
 
 // ── this computer: open a page, run a tool ──────────────────────────────────
 
-/// Run a tool that prints one JSON line (the ewe house rule); its last JSON
-/// line, None when it is missing, slow or said nothing readable.
-async fn tool_json(bin: &str, args: &[&str]) -> Option<Json> {
+/// How a tool answered.
+#[derive(Debug, PartialEq)]
+enum Answer {
+    /// not on PATH, or it would not start
+    Missing,
+    /// its JSON
+    Json(Json),
+    /// still at it when the time was up
+    Slow,
+    /// it ended without a readable answer; true when its exit said success
+    Silent(bool),
+}
+
+/// Run a tool that prints one JSON line (the ewe house rule). One still at
+/// it after `TOOL_LIMIT` is killed — unless `keep_if_slow` (it may be busy
+/// doing what it was asked; tokio reaps it when it ends).
+async fn tool_run(bin: &str, args: &[&str], keep_if_slow: bool) -> Answer {
     if !tools::which(bin) {
-        return None;
+        return Answer::Missing;
     }
-    let mut child = Command::new(bin)
+    let spawned = Command::new(bin)
         .args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .ok()?;
+        .kill_on_drop(!keep_if_slow)
+        .spawn();
+    let Ok(mut child) = spawned else {
+        return Answer::Missing;
+    };
+    let Some(stdout) = child.stdout.take() else {
+        return Answer::Silent(false);
+    };
     let mut out = Vec::new();
-    let stdout = child.stdout.take()?;
     let mut capped = stdout.take(PAGE_MAX);
-    let read = capped.read_to_end(&mut out);
-    tokio::time::timeout(TOOL_LIMIT, read).await.ok()?.ok()?;
-    let _ = tokio::time::timeout(Duration::from_secs(1), child.wait()).await;
+    match tokio::time::timeout(TOOL_LIMIT, capped.read_to_end(&mut out)).await {
+        Err(_) => return Answer::Slow,
+        Ok(Err(_)) => return Answer::Silent(false),
+        Ok(Ok(_)) => {}
+    }
+    let success = matches!(
+        tokio::time::timeout(Duration::from_secs(1), child.wait()).await,
+        Ok(Ok(status)) if status.success()
+    );
     let text = String::from_utf8_lossy(&out);
     // one JSON line by the house rule; a whole pretty-printed answer is read too
-    serde_json::from_str::<Json>(text.trim()).ok().or_else(|| {
-        text.lines()
-            .rev()
-            .find_map(|l| serde_json::from_str::<Json>(l).ok())
-    })
+    serde_json::from_str::<Json>(text.trim())
+        .ok()
+        .or_else(|| {
+            text.lines()
+                .rev()
+                .find_map(|l| serde_json::from_str::<Json>(l).ok())
+        })
+        .map(Answer::Json)
+        .unwrap_or(Answer::Silent(success))
+}
+
+/// A tool's JSON answer, None for anything else.
+async fn tool_json(bin: &str, args: &[&str]) -> Option<Json> {
+    match tool_run(bin, args, false).await {
+        Answer::Json(v) => Some(v),
+        _ => None,
+    }
+}
+
+/// After `ewe-browser open`: hand the page to `xdg-open` as well? Only when
+/// the browser is not there, said no, or failed. One still busy is most
+/// likely opening it — a second opener would show the page twice.
+fn try_another(a: &Answer) -> bool {
+    match a {
+        Answer::Missing => true,
+        Answer::Json(v) => v["ok"] != true,
+        Answer::Slow => false,
+        Answer::Silent(success) => !success,
+    }
 }
 
 /// Open a web page here: the ewe browser (`ewe-browser open <url>`), else
@@ -453,10 +507,8 @@ async fn open_here(url: &str) -> bool {
     if !web_link_ok(url) {
         return false;
     }
-    if let Some(v) = tool_json("ewe-browser", &["open", url]).await {
-        if v["ok"] == true {
-            return true;
-        }
+    if !try_another(&tool_run("ewe-browser", &["open", url], true).await) {
+        return true;
     }
     tools::spawn_reaped("xdg-open", &[url])
 }
@@ -471,6 +523,7 @@ struct PhoneMedia {
     artist: String,
     /// ms, as the daemon reckons it now
     position: i64,
+    playing: bool,
 }
 
 async fn phone_media(bus: &Bus, id: &str) -> Result<PhoneMedia, String> {
@@ -482,7 +535,32 @@ async fn phone_media(bus: &Bus, id: &str) -> Result<PhoneMedia, String> {
         title: text("title"),
         artist: text("artist"),
         position: p.get("position").and_then(Json::as_i64).unwrap_or(0),
+        playing: p.get("isPlaying").and_then(Json::as_bool).unwrap_or(false),
     })
+}
+
+/// The position once the phone has stopped: its own report of where it
+/// paused (the daemon counts on from the last report while it believes the
+/// phone plays). At most ~1 s of asking; the last reading if it never says.
+async fn stopped_at(bus: &Bus, id: &str) -> Option<i64> {
+    let mut last = None;
+    for _ in 0..7 {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        if let Ok(m) = phone_media(bus, id).await {
+            last = Some(m.position);
+            if !m.playing {
+                break;
+            }
+        }
+    }
+    last
+}
+
+/// Undo our pause: nothing moved, so the phone plays on as it was.
+async fn play_again(bus: &Bus, id: &str, we_paused: bool) {
+    if we_paused {
+        let _ = phone_action(bus, id, "Play").await;
+    }
 }
 
 async fn phone_action(bus: &Bus, id: &str, action: &str) -> Result<(), String> {
@@ -538,35 +616,49 @@ pub async fn plan(bus: &Bus, wanted: Option<&str>) -> Next {
             otherwise: Otherwise::CannotMove,
         };
     }
+    // The phone stops first — the search takes seconds, and a position read
+    // before it would be that far behind — and the page opens exactly where
+    // the phone stopped. A pause that fails leaves the phone playing: then
+    // the position is read again just before the page opens, a second ahead
+    // as the contract has it, and the answer says `"paused": false`.
     let search = search_url(&m.title, &m.artist);
-    match fetch(&search).await {
-        Ok(page) => {
-            let results = parse_results(&page);
-            if let Some(v) = pick(&results, &m.title, &m.artist) {
-                let url = watch_url(
-                    &v.id,
-                    is_youtube_music(&m.player),
-                    m.position.max(0) / 1000 + 1,
-                );
-                // the phone stops first, then the page opens where it was
-                let paused = phone_action(bus, &id, "Pause").await.is_ok();
-                if open_here(&url).await {
-                    return Next::Done(
-                        json!({ "ok": true, "via": "web", "url": url, "title": v.title }),
-                    );
-                }
-                if paused {
-                    let _ = phone_action(bus, &id, "Play").await;
-                }
-                return Next::Done(err("cannot-move", "No browser here would open the video."));
-            }
+    let paused = !m.playing || phone_action(bus, &id, "Pause").await.is_ok();
+    let we_paused = m.playing && paused;
+    let mut position = if we_paused {
+        stopped_at(bus, &id).await.unwrap_or(m.position)
+    } else {
+        m.position
+    };
+    let found = match fetch(&search).await {
+        Ok(page) => pick(&parse_results(&page), &m.title, &m.artist).cloned(),
+        Err(e) => {
+            eprintln!("ewe-mobile: watch here: {e}");
+            None
         }
-        Err(e) => eprintln!("ewe-mobile: watch here: {e}"),
+    };
+    let Some(v) = found else {
+        // nothing moved: the phone plays on (the mirror, if it comes, shows it)
+        play_again(bus, &id, we_paused).await;
+        return Next::Mirror {
+            device: id,
+            otherwise: Otherwise::Search(search),
+        };
+    };
+    if !paused {
+        position = phone_media(bus, &id)
+            .await
+            .map(|m| m.position)
+            .unwrap_or(position)
+            + 1000;
     }
-    Next::Mirror {
-        device: id,
-        otherwise: Otherwise::Search(search),
+    let url = watch_url(&v.id, is_youtube_music(&m.player), position.max(0) / 1000);
+    if open_here(&url).await {
+        return Next::Done(
+            json!({ "ok": true, "via": "web", "url": url, "title": v.title, "paused": paused }),
+        );
     }
+    play_again(bus, &id, we_paused).await;
+    Next::Done(err("cannot-move", "No browser here would open the video."))
 }
 
 /// The last resort, once the mirror did not open.
@@ -1152,11 +1244,17 @@ mod tests {
             id("  never gonna give you up   (2022 REMASTER)", "rick astley").as_deref(),
             Some("3BFTio5296w")
         );
-        // no title equal: the first result, when it contains the phone's title
+        // no title equal: the first result, when it contains the phone's
+        // title and is on the phone's channel — not on another channel, not
+        // without one (a short title is part of many others)
         assert_eq!(
             id("Never Gonna Give You Up", "Rick Astley").as_deref(),
             Some("dQw4w9WgXcQ")
         );
+        assert_eq!(id("Never Gonna Give You Up", "Someone Else"), None);
+        assert_eq!(id("Never Gonna Give You Up", ""), None);
+        assert_eq!(id("Up", "Rick Astley").as_deref(), Some("dQw4w9WgXcQ"));
+        assert_eq!(id("Up", "BBC"), None);
         // nothing like it: none (the search page is opened instead)
         assert_eq!(id("How sheep are sheared", "Wool Works"), None);
         assert_eq!(id("", "Rick Astley"), None);
@@ -1368,6 +1466,20 @@ mod tests {
         );
         assert_eq!(tab_url(&paused, ""), None);
         assert_eq!(tab_url(&json!({ "ok": false }), "x"), None);
+    }
+
+    #[test]
+    fn a_slow_browser_is_not_asked_twice() {
+        // xdg-open only when the ewe browser is not there or said no
+        assert!(try_another(&Answer::Missing));
+        assert!(try_another(&Answer::Json(
+            json!({ "ok": false, "error": "not-installed" })
+        )));
+        assert!(try_another(&Answer::Json(json!({ "weird": 1 }))));
+        assert!(try_another(&Answer::Silent(false)));
+        assert!(!try_another(&Answer::Json(json!({ "ok": true }))));
+        assert!(!try_another(&Answer::Slow));
+        assert!(!try_another(&Answer::Silent(true)));
     }
 
     #[test]

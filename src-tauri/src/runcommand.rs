@@ -330,17 +330,81 @@ pub fn merge(existing: Option<&str>, id: &str) -> Merge {
     Merge::Write(s)
 }
 
-/// Whole file or nothing: a temp file beside it, then rename (QSettings
-/// itself saves through QSaveFile, the same way).
-fn atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
+/// Where the bytes really go: a symlinked config is written through to its
+/// target (the link stays a link); a link that points nowhere is refused.
+fn real_path(path: &Path) -> std::io::Result<PathBuf> {
+    match std::fs::canonicalize(path) {
+        Ok(real) => Ok(real),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if std::fs::symlink_metadata(path).is_ok() {
+                return Err(std::io::Error::other(
+                    "a link that points nowhere; left as it is",
+                ));
+            }
+            let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+                return Err(std::io::Error::other("no folder"));
+            };
+            std::fs::create_dir_all(dir)?;
+            Ok(std::fs::canonicalize(dir)?.join(name))
+        }
+        Err(e) => Err(e),
     }
-    let tmp = path.with_file_name(format!("config.ewe-{}.tmp", std::process::id()));
-    std::fs::write(&tmp, data)?;
-    std::fs::rename(&tmp, path).inspect_err(|_| {
+}
+
+/// Whole file or nothing (QSettings itself saves through QSaveFile, the same
+/// way): a temp file with a name nobody else has (created exclusively, beside
+/// the real file), the old file's mode, flushed, then renamed over it.
+fn atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static SEQ: AtomicU32 = AtomicU32::new(0);
+
+    let target = real_path(path)?;
+    let dir = target
+        .parent()
+        .ok_or_else(|| std::io::Error::other("no folder"))?;
+    let mode = std::fs::metadata(&target)
+        .ok()
+        .map(|m| m.permissions().mode() & 0o7777);
+    let mut made = None;
+    for _ in 0..16 {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos())
+            .unwrap_or(0);
+        let tmp = dir.join(format!(
+            ".config.ewe-{}-{nanos:08x}-{}.tmp",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+        {
+            Ok(f) => {
+                made = Some((tmp, f));
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    let (tmp, mut f) = made.ok_or_else(|| std::io::Error::other("no free temp name"))?;
+    let written = (|| {
+        f.write_all(data)?;
+        if let Some(m) = mode {
+            f.set_permissions(std::fs::Permissions::from_mode(m))?;
+        }
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, &target)
+    })();
+    if written.is_err() {
         let _ = std::fs::remove_file(&tmp);
-    })
+    }
+    written
 }
 
 /// What `ensure` did.
@@ -549,6 +613,51 @@ commands="@ByteArray({\"ewe-watch-on-phone\":{\"command\":\"ewe-mobile --watch-o
             signal_path("ab1").as_deref(),
             Some("/kdeconnect/ab1/kdeconnect_runcommand")
         );
+    }
+
+    #[test]
+    fn a_link_stays_a_link_and_the_mode_stays() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = std::env::temp_dir().join(format!("ewe-mobile-rc-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let p = config_path(&home, "ab1").unwrap();
+        let dir = p.parent().unwrap();
+        std::fs::create_dir_all(dir).unwrap();
+        // the config is a link into a dotfiles folder, private to its owner
+        let real = home.join("dotfiles-runcommand.ini");
+        std::fs::write(&real, "[General]\ncommands=@ByteArray({})\n").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::os::unix::fs::symlink(&real, &p).unwrap();
+        assert_eq!(ensure_file(&home, "ab1"), Ok(Done::Written));
+        assert!(std::fs::symlink_metadata(&p)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert!(std::fs::read_to_string(&real)
+            .unwrap()
+            .contains("ewe-watch-on-phone"));
+        let mode = std::fs::metadata(&real).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        assert_eq!(ensure_file(&home, "ab1"), Ok(Done::Same));
+        // nothing left behind, beside the link or beside the target
+        let names = |d: &Path| {
+            let mut v: Vec<String> = std::fs::read_dir(d)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(names(dir), ["config"]);
+        assert!(names(&home).iter().all(|n| !n.contains(".tmp")));
+        // a link to nowhere is left alone
+        std::fs::remove_file(&real).unwrap();
+        assert!(ensure_file(&home, "ab1").is_err());
+        assert!(std::fs::symlink_metadata(&p)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]
