@@ -7,6 +7,8 @@
 #   FAKE_ADB_ASLEEP=1   the phone is asleep on the desk (locked)
 #   FAKE_ADB_NO_EWE=1   the phone runs no ewe Mobile for Android
 #   FAKE_ADB_DENY=1     the phone takes no grant
+#   FAKE_ADB_DROP=1     the link is gone: every `-s … shell` fails as adb does
+#   FAKE_ADB_SLOW_DUMPSYS=<s>  `dumpsys package` takes that long (a slow phone)
 echo "adb $*" >> "${FAKE_ADB_LOG:-/dev/null}"
 state="${FAKE_ADB_STATE:-}"
 case "$1" in
@@ -27,7 +29,9 @@ case "$1" in
   -s)
     # adb -s <serial> shell …: adb joins the words into one line for the
     # phone's sh, so the line is what is matched here
+    serial="$2"
     shift 2
+    if [ -n "${FAKE_ADB_DROP:-}" ]; then echo "error: device '$serial' not found" >&2; exit 1; fi
     [ "$1" = shell ] || { echo "fake adb: $*" >&2; exit 0; }
     shift
     line="$*"
@@ -40,6 +44,7 @@ case "$1" in
       "pm list packages io.github.prj786.ewemobile")
         [ -n "${FAKE_ADB_NO_EWE:-}" ] || printf 'package:%s\n' "$app" ;;
       "dumpsys package $app")
+        [ -n "${FAKE_ADB_SLOW_DUMPSYS:-}" ] && sleep "$FAKE_ADB_SLOW_DUMPSYS"
         printf 'Packages:\n  Package [%s] (1a2b3c):\n    requested permissions:\n      android.permission.READ_LOGS\n' "$app"
         if [ -n "$state" ] && [ -e "$state/read_logs" ]; then g=true; else g=false; fi
         printf '    install permissions:\n      android.permission.READ_LOGS: granted=%s\n' "$g" ;;

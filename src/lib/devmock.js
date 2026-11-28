@@ -24,11 +24,12 @@
 //                     (default: connected)
 //   stock=1           the phone runs the stock KDE Connect app: no apps list
 //   mirror=1          the mirrored screen is up
-//   clip=missing|granted|noapp|remembered|off
+//   clip=missing|granted|noapp|remembered|off|drop
 //                     the clipboard both ways: phone → here not allowed yet
 //                     (the page allows it over the link, default) / allowed /
 //                     ewe Mobile for Android isn't on the phone / allowed
-//                     earlier, link down now / here → phone switched off
+//                     earlier, link down now / here → phone switched off /
+//                     the debugging link drops while it is looked at
 //   still             no transitions or animations (screenshots)
 //   slow=<command>    that command never answers (loading states)
 //   trace=1           every command the page sends, on the console
@@ -184,6 +185,7 @@ export function install(params) {
     const phoneToPc = (() => {
       if (!connected) return clipGranted ? { state: "granted", app: "io.github.prj786.ewemobile.debug", fresh: false, error: "", remembered: true } : { state: "no-link", app: "", fresh: false, error: "", remembered: false };
       if (clipMode === "noapp") return { state: "no-app", app: "", fresh: false, error: "" };
+      if (clipMode === "drop") return { state: "error", app: "", fresh: false, error: "The debugging link dropped. Try again." };
       const fresh = again || !clipGranted;
       clipGranted = true;
       return { state: "granted", app: "io.github.prj786.ewemobile.debug", fresh, error: "" };

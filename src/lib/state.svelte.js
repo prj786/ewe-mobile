@@ -150,8 +150,10 @@ export const view = {
   get eweOnPhone() {
     return app.apps.source === "phone";
   },
+  /** this phone's mirror is up (by its adb serial when both are known: with two phones, the other's mirror is not this one's) */
   get mirroring() {
-    return app.windows.some((w) => w.class === "ewe-mobile-screen");
+    const serial = app.adb?.serial || "";
+    return app.windows.some((w) => w.class === "ewe-mobile-screen" && (!w.serial || !serial || w.serial === serial));
   }
 };
 
@@ -436,19 +438,22 @@ export async function startScreen(opts) {
   }
 }
 
+/** stop this phone's mirror (its adb serial, when the link knows it) */
 export async function stopWindow(cls) {
+  const serial = app.adb?.serial || "";
   try {
-    await api.windowStop(cls);
+    await api.windowStop(cls, serial);
   } catch {
     /* it may have closed by itself */
   }
-  app.windows = app.windows.filter((w) => w.class !== cls);
+  app.windows = app.windows.filter((w) => !(w.class === cls && (!serial || !w.serial || w.serial === serial)));
   loadWindows();
 }
 
 // ── the clipboard both ways ─────────────────────────────────────────────────
 
 let clipSeq = 0;
+let shareSeq = 0; // bumped by each flip of the auto-share switch
 /**
  * read both directions; with the debugging link up, phone → here is allowed
  * on the way when it is missing. `again`: allow even when the phone says it
@@ -458,11 +463,14 @@ export async function loadClipboard(again = false) {
   const id = app.deviceId;
   if (!id) return;
   const mine = ++clipSeq;
+  const share = shareSeq;
   app.clip.busy = true;
   try {
     const r = await (again ? api.clipboardAllow(id) : api.clipboardState(id));
     if (mine !== clipSeq || id !== app.deviceId) return;
-    app.clip = { ready: true, busy: false, pcToPhone: r.pcToPhone, phoneToPc: r.phoneToPc };
+    // the switch was flipped while this look was out: the flip stands
+    const pcToPhone = share === shareSeq ? r.pcToPhone : { ...r.pcToPhone, on: app.clip.pcToPhone.on };
+    app.clip = { ready: true, busy: false, pcToPhone, phoneToPc: r.phoneToPc };
     if (r.phoneToPc?.fresh) {
       toast("What you copy on the phone now pastes here. If the phone asks **“Allow access to all device logs?”**, tap Allow.", "success");
     } else if (again && r.phoneToPc?.state !== "granted") {
@@ -470,7 +478,9 @@ export async function loadClipboard(again = false) {
     }
   } catch (e) {
     if (mine !== clipSeq || id !== app.deviceId) return;
-    app.clip = { ...app.clip, ready: true, busy: false };
+    // said on the rows, with Try again — never a row left "allowing…"
+    const error = String(e?.message ?? e ?? "").trim() || "Couldn’t look over the debugging link. Try again.";
+    app.clip = { ...app.clip, ready: true, busy: false, phoneToPc: { state: "error", app: "", fresh: false, error, remembered: false } };
     if (again) fail(e, "Couldn’t allow it over the debugging link.");
   }
 }
@@ -478,11 +488,13 @@ export async function loadClipboard(again = false) {
 /** here → phone: the clipboard plugin's auto-share */
 export async function setAutoShare(on) {
   const was = app.clip.pcToPhone.on;
+  shareSeq++;
   app.clip.pcToPhone.on = on;
   try {
     await api.clipboardAutoShare(app.deviceId, on);
     toast(on ? "What you copy here goes to the phone" : "What you copy here stays here", "success");
   } catch (e) {
+    shareSeq++;
     app.clip.pcToPhone.on = was;
     fail(e, "Couldn’t change that setting.");
   }

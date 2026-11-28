@@ -287,16 +287,17 @@
               <div class="ewe-row__text">
                 <div class="ewe-row__title">The phone’s clipboard here</div>
                 <div class="ewe-row__desc">
-                  {#if clip.state === "granted"}Allowed over this link: copy on the phone, paste here. The phone may ask once, “Allow access to all device logs?” — tap Allow.
+                  {#if app.clip.busy}Allowing it over this link…
+                  {:else if clip.state === "granted"}Allowed over this link: copy on the phone, paste here. The phone may ask once, “Allow access to all device logs?” — tap Allow.
                   {:else if clip.state === "no-app"}Needs ewe Mobile for Android on the phone.
                   {:else if clip.state === "missing" || clip.state === "error"}{clip.error || "The phone didn’t take it."}
-                  {:else}Allowing it over this link…{/if}
+                  {:else}Not allowed yet.{/if}
                 </div>
               </div>
               <div class="ewe-row__trail">
                 {#if app.clip.busy}<span class="ewe-spinner ewe-spinner--sm ewe-spinner--neutral"></span>
                 {:else if clip.state === "granted"}<span class="ewe-badge ewe-badge--success"><span class="ewe-badge__label">Allowed</span></span>
-                {:else if connected && (clip.state === "missing" || clip.state === "error")}<button type="button" class="ewe-btn ewe-btn--secondary ewe-btn--sm" onclick={() => loadClipboard(true)}>Try again</button>{/if}
+                {:else if connected && clip.state !== "no-app"}<button type="button" class="ewe-btn ewe-btn--secondary ewe-btn--sm" onclick={() => loadClipboard(true)}>Try again</button>{/if}
               </div>
             </div>
           {/if}

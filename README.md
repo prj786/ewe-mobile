@@ -171,16 +171,20 @@ that refuse to run while developer options is on (some do).
 
 **An app "here" opens in the phone's screen window** (C3′,
 `docs/FEATURE-RICH.md`; until 0.2.x it was a scrcpy virtual display per
-app, which "not really worked"). There is one mirror per phone. When it is
-up — Hyprland shows a window of class `ewe-mobile-screen` (`hyprctl -j
-clients`), or its scrcpy is running in this session (found in `/proc` by
-its `SDL_APP_ID`) — the app is started on the phone's own screen over adb
+app, which "not really worked"). There is one mirror per phone. When THIS
+phone's is up — Hyprland shows a window of class `ewe-mobile-screen`
+(`hyprctl -j clients`) whose process was started with this phone's
+`--serial=` (or, when that can't be read, titled with the phone's name), or
+such a scrcpy is running in this session (found in `/proc` by its
+`SDL_APP_ID` and `--serial=`) — the app is started on the phone's own screen over adb
 (`cmd package resolve-activity` → `am start -n <component>` as a launcher
 would, `monkey` when that names nothing; the package checked first, the
 phone's answer only taken back as a component of that package) and the
 window is focused with the Lua dispatch ewe's Hyprland takes
 (`hl.dsp.focus({ window = "address:0x…" })`; a minimized one is brought
-back to the workspace first). Otherwise the mirror opens with
+back to the workspace first; when Hyprland says no, the answer is
+`running`, not `focused`). Another phone's mirror is never brought forward:
+this one gets its own. Otherwise the mirror opens with
 `--start-app=<package>` (no `+`: nothing is force-stopped). The phone is
 woken first; one that was asleep or locked keeps its own screen dark
 (`--turn-screen-off`) and stays awake (`--keep-active`) while the window is
@@ -205,14 +209,22 @@ daemon's `org.kde.kdeconnect.config.configChanged` on
 `/kdeconnect/<device>/kdeconnect_clipboard` so it re-reads it. Phone → here:
 Android 10+ lets no background app read the clipboard, unless it holds
 `READ_LOGS` — which only a computer can grant, over adb. Whenever the
-debugging link is up (the Screen or Phone page sees it, or a verb uses it)
+debugging link is up (the Screen or Phone page sees it, or `--apps`,
+`--screen`, `--open-app` use it — never the status probe `--adb-status`)
 and the grant is missing, ewe Mobile grants it to the ewe Mobile for
 Android id(s) on the phone (`pm list packages`): `pm grant <id>
 android.permission.READ_LOGS` and `appops set <id> SYSTEM_ALERT_WINDOW
 allow`, checked first (`dumpsys package`, `appops get`) and read again
 after, then the C1 trigger `ewe:clipboard` so the app starts watching.
-What was found is kept in `$XDG_CACHE_HOME/ewe-mobile/<device>/clipboard.json`
-(a verb does it once; the page says "on" while the link is down). Android
+A look gets 4 s at most, so a verb's JSON line is never held up longer, and
+a dropped link (adb's `error: device offline`) is said as such ("try
+again"), never as "no app". What was found is kept in
+`$XDG_CACHE_HOME/ewe-mobile/<device>/clipboard.json`: a verb asks the phone
+again only when a "granted" is a day old (a reinstalled app loses it) or a
+"no app" / "missing" ten minutes old; the page looks every time and says
+"on" while the link is down. Auto-share's file is written whole (a temp
+file beside it, its mode kept, a rename) and never over a file that could
+not be read. Android
 13+ may ask once on the phone, "Allow access to all device logs?". Never
 `am force-stop`: Android would switch the app's accessibility service off.
 

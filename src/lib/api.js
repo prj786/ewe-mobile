@@ -108,8 +108,9 @@ const screenOptsArg = (opts) => ({
 });
 /** opts: { screenOff, audio, stayAwake, quality, quick }; resolves to opened | focused | running */
 export const screenStart = (device, opts) => invoke("screen_start", { device, opts: screenOptsArg(opts) });
-export const windowStop = (cls) => invoke("window_stop", { class: cls });
-/** { windows: [{ class, title, package, external? }], died: [{ class, title, package, ok, words }] } */
+/** stop a mirror; serial: this phone's adb serial (another phone's mirror is left alone) */
+export const windowStop = (cls, serial = "") => invoke("window_stop", { class: cls, serial: serial || null });
+/** { windows: [{ class, title, package, serial, external? }], died: [{ class, title, package, serial, ok, words }] } */
 export const windowsState = () => invoke("windows_state");
 
 // the clipboard both ways (FEATURE-RICH C9)
