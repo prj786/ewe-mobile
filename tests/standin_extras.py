@@ -11,11 +11,13 @@ and refuses a call whose types are not exactly its own).
   STANDIN_MEDIA   JSON: the mprisremote properties (player, title, artist,
                   position, isPlaying, length, playerList); default: nothing
   STANDIN_AWAY=1  the phone is paired but not in reach
+  STANDIN_PAUSE_FAILS=1  the phone's player refuses Pause
 """
 import json
 import os
 
 import dbus
+import dbus.exceptions
 import dbus.service
 
 SHARE = "org.kde.kdeconnect.device.share"
@@ -69,6 +71,16 @@ class MprisRemote(dbus.service.Object):
     @dbus.service.method(MPRIS_REMOTE, in_signature="s", message_keyword="msg")
     def sendAction(self, action, msg=None):
         note(call="sendAction", sig=msg.get_signature(), action=str(action))
+        if action == "Pause":
+            if os.environ.get("STANDIN_PAUSE_FAILS") == "1":
+                raise dbus.exceptions.DBusException("the phone didn't answer", name="org.kde.kdeconnect.Error")
+            # a phone stops a little after it is asked: it reports where it
+            # really stopped, 3 s on from what was read before
+            if self.media.get("isPlaying"):
+                self.media["position"] = self.media.get("position", 0) + 3000
+            self.media["isPlaying"] = False
+        elif action == "Play":
+            self.media["isPlaying"] = True
 
 
 class Ping(dbus.service.Object):
