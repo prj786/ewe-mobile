@@ -1,6 +1,9 @@
 //! The debugging link to the phone (RFC-012 §3.4, A2–A4): `adb` over Wi-Fi
-//! and `scrcpy` on top of it — the phone's screen in a window, one phone app
-//! per window (C3, C4 in `docs/ECOSYSTEM.md`).
+//! and `scrcpy` on top of it — the phone's screen in a window (C3, C4 in
+//! `docs/ECOSYSTEM.md`). Since C3′ (`docs/FEATURE-RICH.md`) a phone app
+//! opens INSIDE that window: started on the phone's own screen, the mirror
+//! focused (or opened for it). The per-app virtual displays are gone — the
+//! owner: "running installed apps not really working".
 //!
 //! What this file never does: keep a key (adb's stays adb's, in
 //! `~/.android`), pair without the six digits the person read off the phone,
@@ -22,7 +25,7 @@ use crate::tools;
 /// adb answers from its server in milliseconds; a network call (pair,
 /// connect) can take a few seconds. `scrcpy --list-apps` took 12.5 s on the
 /// owner's phone.
-const QUICK: Duration = Duration::from_secs(10);
+pub const QUICK: Duration = Duration::from_secs(10);
 const NETWORK: Duration = Duration::from_secs(25);
 const LIST_APPS: Duration = Duration::from_secs(60);
 
@@ -468,7 +471,9 @@ impl Server {
 
 // ── scrcpy ──────────────────────────────────────────────────────────────────
 
-/// What the Screen page offers. Honest options only: each is one scrcpy flag.
+/// What the Screen page offers. Honest options only: each is one scrcpy flag
+/// (or one pair). Every field has a serde default, so a caller that knows
+/// only some of them (an older page, `--watch-here`'s fallback) still works.
 #[derive(Debug, Clone, Deserialize)]
 pub struct ScreenOpts {
     /// the phone's own screen off while it is mirrored (`-S`)
@@ -483,6 +488,16 @@ pub struct ScreenOpts {
     /// `low` | `balanced` | `high` (size and bit rate)
     #[serde(default)]
     pub quality: String,
+    /// "Quick response" (C11): a shorter sound buffer and no picture buffer —
+    /// less delay for games and typing, at the risk of stutter on a busy
+    /// Wi-Fi. Off (the default) is the smooth one.
+    #[serde(default)]
+    pub quick: bool,
+    /// keep the phone awake by simulating activity (`--keep-active`): set
+    /// when an app opens in a mirror of a phone that was asleep, so the
+    /// window does not go black when the phone's screen timeout runs out.
+    #[serde(default)]
+    pub keep_active: bool,
 }
 
 fn yes() -> bool {
@@ -496,9 +511,19 @@ impl Default for ScreenOpts {
             audio: true,
             stay_awake: false,
             quality: "balanced".into(),
+            quick: false,
+            keep_active: false,
         }
     }
 }
+
+/// The mirror's sound over Wi-Fi (C11). scrcpy's own 50 ms audio buffer
+/// underruns on a Wi-Fi link (choppy sound): smooth holds 150 ms of sound
+/// and 100 ms of picture, so the picture stays within ~50 ms of it; quick
+/// holds 100 ms of sound and shows each frame as it comes.
+pub const AUDIO_BUFFER_SMOOTH: &str = "--audio-buffer=150";
+pub const VIDEO_BUFFER_SMOOTH: &str = "--video-buffer=100";
+pub const AUDIO_BUFFER_QUICK: &str = "--audio-buffer=100";
 
 /// The window title scrcpy may be given: one line, no control characters.
 fn title_ok(t: &str) -> String {
@@ -512,8 +537,25 @@ fn title_ok(t: &str) -> String {
 }
 
 /// Arguments for the mirrored screen (its class is set by `SDL_APP_ID`, not
-/// an argument — see `spawn`).
+/// an argument — see `spawn`). Kept for callers that open the bare mirror
+/// themselves (`--watch-here`'s fallback); `screen::show_mirror` is the way
+/// that also brings an open one forward.
+#[allow(dead_code)]
 pub fn screen_args(serial: &str, title: &str, o: &ScreenOpts) -> Vec<String> {
+    mirror_args(serial, title, o, None)
+}
+
+/// The mirror, optionally starting one app on the phone's screen as it
+/// opens (`--start-app=<package>`, no `+`: an app already open there is
+/// brought forward, never force-stopped). Never `--no-clipboard-autosync`:
+/// while the screen is mirrored scrcpy carries the clipboard both ways (C9).
+/// Never `--audio-source`: its default (`output`) plays the sound here.
+pub fn mirror_args(
+    serial: &str,
+    title: &str,
+    o: &ScreenOpts,
+    start_app: Option<&str>,
+) -> Vec<String> {
     let mut a = vec![
         format!("--serial={serial}"),
         format!("--window-title={}", title_ok(title)),
@@ -527,43 +569,259 @@ pub fn screen_args(serial: &str, title: &str, o: &ScreenOpts) -> Vec<String> {
         "high" => a.extend(["--video-bit-rate=12M".into()]),
         _ => a.extend(["--max-size=1600".into(), "--video-bit-rate=6M".into()]),
     }
+    if o.audio {
+        // the picture is held back only to stay with the sound: with no
+        // sound there is nothing to wait for
+        if o.quick {
+            a.push(AUDIO_BUFFER_QUICK.into());
+        } else {
+            a.extend([AUDIO_BUFFER_SMOOTH.into(), VIDEO_BUFFER_SMOOTH.into()]);
+        }
+    } else {
+        a.push("--no-audio".into());
+    }
     if o.screen_off {
         a.push("--turn-screen-off".into());
     }
     if o.stay_awake {
         a.push("--stay-awake".into());
     }
-    if !o.audio {
-        a.push("--no-audio".into());
+    if o.keep_active {
+        a.push("--keep-active".into());
+    }
+    if let Some(p) = start_app.filter(|p| crate::apps::package_ok(p)) {
+        a.push(format!("--start-app={p}"));
     }
     a
 }
 
-/// Arguments for one app in its own window: a virtual display of its own,
-/// resized with the window, no Android bars; `+` stops the app first so one
-/// already open on the phone moves here (the probes, RFC-012 §7).
-///
-/// `--keep-active`: the app's display is in the phone's own display group
-/// (Android 17 puts it there), so when the phone falls asleep the window
-/// goes black — scrcpy keeps the phone awake while the window is open.
-/// `dark` (the phone was asleep or locked, see `wake`): its own screen
-/// stays off meanwhile (`--turn-screen-off`), the phone just stays awake.
-pub fn app_args(serial: &str, package: &str, title: &str, dark: bool) -> Vec<String> {
-    let mut a = vec![
-        format!("--serial={serial}"),
-        "--new-display=1280x800/160".into(),
-        "--flex-display".into(),
-        "--no-vd-system-decorations".into(),
-        "--keep-active".into(),
-    ];
-    if dark {
-        a.push("--turn-screen-off".into());
+// ── starting an app on the phone's screen ───────────────────────────────────
+
+const LAUNCHER: [&str; 4] = [
+    "-a",
+    "android.intent.action.MAIN",
+    "-c",
+    "android.intent.category.LAUNCHER",
+];
+
+/// `cmd package resolve-activity --brief …` → the launcher activity
+/// (`com.app/.Main`), None when the phone has none for it. The answer is the
+/// phone's: only a component of that very package, in letters, digits,
+/// `.`, `_` and one `/`, goes back into its shell (adb hands `shell`
+/// arguments to the phone's `sh`; a `$` would be expanded there).
+pub fn parse_resolved(text: &str, package: &str) -> Option<String> {
+    let line = text.lines().map(str::trim).rfind(|l| !l.is_empty())?;
+    let (pkg, class) = line.split_once('/')?;
+    let ok = |s: &str| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_')
+    };
+    (pkg == package && ok(class) && line.len() <= 512).then(|| line.to_string())
+}
+
+/// Did `am start` start it? (`Starting: Intent { … }`, or the app was
+/// already in front: "Warning: Activity not started, intent has been
+/// delivered to currently running top-most instance.")
+pub fn parse_am_start(text: &str) -> bool {
+    text.lines().any(|l| l.starts_with("Starting:"))
+        && !text.lines().any(|l| l.starts_with("Error"))
+}
+
+/// Start an app on the phone's own screen, over adb (C3′): its launcher
+/// activity as a launcher starts it (an app already open is brought
+/// forward), else `monkey`'s one launch event. The package is checked
+/// before it gets anywhere near the phone's shell.
+pub async fn start_app(serial: &str, package: &str) -> Result<(), (String, String)> {
+    let lost = |e: String| {
+        (
+            "adb-not-connected".to_string(),
+            format!("The phone didn’t answer over the debugging link: {e}"),
+        )
+    };
+    if !crate::apps::package_ok(package) {
+        return Err(("unknown-app".into(), "That isn’t a package name.".into()));
     }
-    a.extend([
-        format!("--start-app=+{package}"),
-        format!("--window-title={}", title_ok(title)),
-    ]);
-    a
+    let mut ask = vec![
+        "-s",
+        serial,
+        "shell",
+        "cmd",
+        "package",
+        "resolve-activity",
+        "--brief",
+    ];
+    ask.extend(LAUNCHER);
+    ask.push(package);
+    let resolved = adb(&ask, QUICK).await.map_err(lost)?;
+    if let Some(component) = parse_resolved(&resolved.stdout, package) {
+        let mut start = vec!["-s", serial, "shell", "am", "start"];
+        start.extend(LAUNCHER);
+        start.extend(["-n", component.as_str()]);
+        let out = adb(&start, QUICK).await.map_err(lost)?;
+        if parse_am_start(&format!("{}\n{}", out.stdout, out.stderr)) {
+            return Ok(());
+        }
+    }
+    // no launcher activity it would name (or `am` refused): monkey finds it
+    // the way the phone's launcher would, or says there is none
+    let out = adb(
+        &[
+            "-s",
+            serial,
+            "shell",
+            "monkey",
+            "-p",
+            package,
+            "-c",
+            "android.intent.category.LAUNCHER",
+            "1",
+        ],
+        QUICK,
+    )
+    .await
+    .map_err(lost)?;
+    let text = format!("{}\n{}", out.stdout, out.stderr);
+    if text.contains("Events injected: 1") {
+        Ok(())
+    } else {
+        Err((
+            "unknown-app".into(),
+            "The phone doesn’t have that app.".into(),
+        ))
+    }
+}
+
+// ── the mirror's window ─────────────────────────────────────────────────────
+
+/// A Hyprland window: its address and the name of its workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Client {
+    pub address: String,
+    pub workspace: String,
+}
+
+/// `0x` and hex — the only thing of a window that goes into a dispatch.
+fn address_ok(a: &str) -> bool {
+    a.len() > 2
+        && a.len() <= 18
+        && a.starts_with("0x")
+        && a[2..].bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// `hyprctl -j clients` → the window of this class focused most recently.
+pub fn parse_clients(text: &str, class: &str) -> Option<Client> {
+    let list: Json = serde_json::from_str(text).ok()?;
+    list.as_array()?
+        .iter()
+        .filter(|c| c["class"] == class || c["initialClass"] == class)
+        .filter(|c| c["address"].as_str().is_some_and(address_ok))
+        .min_by_key(|c| c["focusHistoryID"].as_i64().unwrap_or(i64::MAX))
+        .map(|c| Client {
+            address: c["address"].as_str().unwrap_or("").to_string(),
+            workspace: c["workspace"]["name"].as_str().unwrap_or("").to_string(),
+        })
+}
+
+/// Ask Hyprland (only inside a Hyprland session, three seconds at most).
+async fn hyprctl(args: &[&str]) -> Option<String> {
+    std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE")?;
+    let bin = find("hyprctl")?;
+    let run = Command::new(bin)
+        .args(args)
+        .env("LANG", "C")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    match tokio::time::timeout(Duration::from_secs(3), run).await {
+        Ok(Ok(o)) => Some(String::from_utf8_lossy(&o.stdout).into_owned()),
+        _ => None,
+    }
+}
+
+/// The window of this class on the screen, if Hyprland shows one.
+pub async fn find_window(class: &str) -> Option<Client> {
+    parse_clients(&hyprctl(&["-j", "clients"]).await?, class)
+}
+
+/// The dispatch that focuses a window — Lua, as ewe's Hyprland config
+/// takes it (`hyprctl dispatch` evaluates its argument there; the old
+/// `focuswindow class:…` syntax is refused). The address is hex.
+pub fn focus_dispatch(address: &str) -> Option<String> {
+    address_ok(address).then(|| format!("hl.dsp.focus({{ window = \"address:{address}\" }})"))
+}
+
+/// Bring a window forward: one minimized (Super+Z, `special:minimized`; the
+/// retired Pen's `special:pen`) first comes back to the workspace you are
+/// on, as the dock's restore does; focusing it switches to its workspace.
+/// True when Hyprland said `ok`.
+pub async fn focus(c: &Client) -> bool {
+    let Some(dispatch) = focus_dispatch(&c.address) else {
+        return false;
+    };
+    if c.workspace == "special:minimized" || c.workspace == "special:pen" {
+        let here = hyprctl(&["-j", "activeworkspace"])
+            .await
+            .and_then(|t| serde_json::from_str::<Json>(&t).ok())
+            .and_then(|w| w["id"].as_i64());
+        if let Some(ws) = here {
+            let back = format!(
+                "hl.dsp.window.move({{ workspace = {ws}, window = \"address:{}\", follow = false }})",
+                c.address
+            );
+            let _ = hyprctl(&["dispatch", &back]).await;
+        }
+    }
+    hyprctl(&["dispatch", &dispatch])
+        .await
+        .is_some_and(|o| o.trim() == "ok")
+}
+
+/// Is this process our mirror? scrcpy itself (by its argv: `scrcpy`, or a
+/// script of that name — the tests' stand-in), started with our class, in
+/// this session (its `XDG_RUNTIME_DIR`, when we have one). The adb and
+/// helpers scrcpy starts carry the same environment, not the same argv.
+pub fn is_mirror_process(environ: &[u8], cmdline: &[u8], runtime_dir: Option<&[u8]>) -> bool {
+    let vars: Vec<&[u8]> = environ.split(|b| *b == 0).collect();
+    let class = format!("SDL_APP_ID={SCREEN_CLASS}");
+    if !vars.contains(&class.as_bytes()) {
+        return false;
+    }
+    if let Some(rt) = runtime_dir {
+        let want = [&b"XDG_RUNTIME_DIR="[..], rt].concat();
+        if !vars.contains(&want.as_slice()) {
+            return false;
+        }
+    }
+    let base = |a: &[u8]| a.rsplit(|b| *b == b'/').next().unwrap_or(a).to_vec();
+    cmdline
+        .split(|b| *b == 0)
+        .take(2)
+        .any(|a| base(a) == b"scrcpy")
+}
+
+/// The mirror's scrcpy, if one runs in this session — whoever started it
+/// (this window, a launcher entry, the dock). What makes "is the mirror
+/// open?" true before its window is up, and outside Hyprland.
+pub fn mirror_pid() -> Option<u32> {
+    let rt = std::env::var_os("XDG_RUNTIME_DIR").map(|v| v.as_encoded_bytes().to_vec());
+    let me = std::process::id();
+    std::fs::read_dir("/proc").ok()?.flatten().find_map(|e| {
+        let pid: u32 = e.file_name().to_str()?.parse().ok()?;
+        if pid == me {
+            return None;
+        }
+        let dir = e.path();
+        let cmdline = std::fs::read(dir.join("cmdline")).ok()?;
+        // cheap first: only processes whose argv names scrcpy
+        if !cmdline.windows(6).any(|w| w == b"scrcpy") {
+            return None;
+        }
+        let environ = std::fs::read(dir.join("environ")).ok()?;
+        is_mirror_process(&environ, &cmdline, rt.as_deref()).then_some(pid)
+    })
 }
 
 /// What the phone's screen is doing, from one `adb shell` (the line below
@@ -592,11 +850,11 @@ pub fn parse_screen_state(text: &str) -> (bool, bool) {
 const SCREEN_STATE: &str =
     "dumpsys power | grep mWakefulness=; dumpsys window | grep isKeyguardShowing";
 
-/// Before an app opens on a display of its own: the phone has to be awake,
-/// or that display is off and the window stays black (the phone asleep on
-/// the desk, 2026-11-27). Wakes it when it sleeps; answers whether its own
-/// screen may stay dark (asleep or locked: nobody is using the phone).
-/// Best effort: when adb cannot tell, nothing is done and the answer is no.
+/// Before an app opens in the mirror: the phone has to be awake, or its
+/// screen is off and the window stays black (the phone asleep on the desk,
+/// 2026-11-27). Wakes it when it sleeps; answers whether its own screen may
+/// stay dark (asleep or locked: nobody is using the phone). Best effort:
+/// when adb cannot tell, nothing is done and the answer is no.
 pub async fn wake(serial: &str) -> bool {
     let Ok(out) = adb(&["-s", serial, "shell", SCREEN_STATE], QUICK).await else {
         return false;
@@ -852,6 +1110,7 @@ mod tests {
             audio: false,
             stay_awake: true,
             quality: "low".into(),
+            ..Default::default()
         };
         let a = screen_args("adb-X._adb-tls-connect._tcp", "Pixel 9 Pro XL", &o);
         assert_eq!(a[0], "--serial=adb-X._adb-tls-connect._tcp");
@@ -874,25 +1133,164 @@ mod tests {
         )
         .iter()
         .any(|x| x.starts_with("--max-size")));
+    }
 
-        let a = app_args("s", "com.whatsapp", "WhatsApp", false);
-        assert_eq!(
-            a,
-            vec![
-                "--serial=s",
-                "--new-display=1280x800/160",
-                "--flex-display",
-                "--no-vd-system-decorations",
-                "--keep-active",
-                "--start-app=+com.whatsapp",
-                "--window-title=WhatsApp",
-            ]
+    #[test]
+    fn the_mirrors_sound() {
+        let has = |a: &[String], x: &str| a.iter().any(|y| y == x);
+        // smooth by default — also when a caller knows only the old fields
+        let d = screen_args("s", "t", &ScreenOpts::default());
+        assert!(has(&d, "--audio-buffer=150") && has(&d, "--video-buffer=100"));
+        let old: ScreenOpts =
+            serde_json::from_value(serde_json::json!({ "screen_off": false, "audio": true }))
+                .unwrap();
+        assert!(!old.quick && !old.keep_active);
+        let d = screen_args("s", "t", &old);
+        assert!(has(&d, "--audio-buffer=150") && has(&d, "--video-buffer=100"));
+        let none: ScreenOpts = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(none.audio && !none.quick);
+        // quick response: a shorter sound buffer, no picture buffer
+        let q = screen_args(
+            "s",
+            "t",
+            &ScreenOpts {
+                quick: true,
+                ..Default::default()
+            },
         );
-        // every argument is one argv element: nothing is ever joined for a shell
-        assert!(a.iter().all(|x| !x.contains('\n')));
-        let d = app_args("s", "com.whatsapp", "WhatsApp", true);
-        assert!(d.contains(&"--turn-screen-off".to_string()));
-        assert!(d.contains(&"--keep-active".to_string()));
+        assert!(has(&q, "--audio-buffer=100"));
+        assert!(!q.iter().any(|x| x.starts_with("--video-buffer")));
+        // no sound: nothing held back for it
+        let mute = screen_args(
+            "s",
+            "t",
+            &ScreenOpts {
+                audio: false,
+                ..Default::default()
+            },
+        );
+        assert!(has(&mute, "--no-audio"));
+        assert!(!mute
+            .iter()
+            .any(|x| x.starts_with("--audio-buffer") || x.starts_with("--video-buffer")));
+        // the clipboard is never cut, the sound never sent back to the phone
+        for a in [&d, &q, &mute] {
+            assert!(!a
+                .iter()
+                .any(|x| x == "--no-clipboard-autosync" || x.starts_with("--audio-source")));
+        }
+    }
+
+    #[test]
+    fn an_app_opens_in_the_mirror() {
+        let a = mirror_args("s", "Pixel 9", &ScreenOpts::default(), Some("com.whatsapp"));
+        assert_eq!(a[0], "--serial=s");
+        assert_eq!(a[1], "--window-title=Pixel 9");
+        assert_eq!(a.last().unwrap(), "--start-app=com.whatsapp");
+        // no virtual display, no force-stop
+        assert!(!a
+            .iter()
+            .any(|x| x.starts_with("--new-display") || x.contains("=+") || x == "--flex-display"));
+        let dark = mirror_args(
+            "s",
+            "t",
+            &ScreenOpts {
+                screen_off: true,
+                keep_active: true,
+                ..Default::default()
+            },
+            Some("org.signal"),
+        );
+        assert!(dark.contains(&"--turn-screen-off".to_string()));
+        assert!(dark.contains(&"--keep-active".to_string()));
+        // a package that isn't one never reaches scrcpy
+        let bad = mirror_args("s", "t", &ScreenOpts::default(), Some("x;rm -rf"));
+        assert!(!bad.iter().any(|x| x.starts_with("--start-app")));
+        assert!(!screen_args("s", "t", &ScreenOpts::default())
+            .iter()
+            .any(|x| x.starts_with("--start-app")));
+    }
+
+    #[test]
+    fn the_launcher_activity() {
+        let out = "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false\n\
+                   com.google.android.calculator/com.android.calculator2.Calculator\n";
+        assert_eq!(
+            parse_resolved(out, "com.google.android.calculator").as_deref(),
+            Some("com.google.android.calculator/com.android.calculator2.Calculator")
+        );
+        assert_eq!(
+            parse_resolved("x\ncom.whatsapp/.Main\n\n", "com.whatsapp").as_deref(),
+            Some("com.whatsapp/.Main")
+        );
+        assert_eq!(parse_resolved("No activity found\n", "com.x"), None);
+        assert_eq!(parse_resolved("", "com.x"), None);
+        // the phone's words go back into its shell only when they are a
+        // component of that very package, and nothing a shell would expand
+        assert_eq!(parse_resolved("com.x/.Main$Inner\n", "com.x"), None);
+        assert_eq!(parse_resolved("com.x/.Main;reboot\n", "com.x"), None);
+        assert_eq!(parse_resolved("com.other/.Main\n", "com.x"), None);
+        assert_eq!(parse_resolved("com.x/a/b\n", "com.x"), None);
+        assert!(parse_am_start(
+            "Starting: Intent { act=android.intent.action.MAIN cmp=com.x/.Main }\n"
+        ));
+        assert!(parse_am_start(
+            "Starting: Intent { cmp=com.x/.Main }\nWarning: Activity not started, intent has been delivered to currently running top-most instance.\n"
+        ));
+        assert!(!parse_am_start(
+            "Starting: Intent { cmp=com.x/.Main }\nError type 3\nError: Activity class {com.x/.Main} does not exist.\n"
+        ));
+        assert!(!parse_am_start(""));
+    }
+
+    #[test]
+    fn the_mirrors_window() {
+        let clients = r#"[
+          {"address":"0x55aa01","class":"kitty","workspace":{"id":3,"name":"3"},"focusHistoryID":0},
+          {"address":"0x55aa02","class":"ewe-mobile-screen","workspace":{"id":5,"name":"5"},"focusHistoryID":4},
+          {"address":"0x55aa03","class":"ewe-mobile-screen","workspace":{"id":-99,"name":"special:minimized"},"focusHistoryID":2},
+          {"address":"evil\" })","class":"ewe-mobile-screen","workspace":{"name":"1"},"focusHistoryID":1}
+        ]"#;
+        assert_eq!(
+            parse_clients(clients, SCREEN_CLASS),
+            Some(Client {
+                address: "0x55aa03".into(),
+                workspace: "special:minimized".into()
+            }),
+            "the one focused last, and never an address that isn't hex"
+        );
+        assert_eq!(parse_clients(clients, "ewe-mobile-app-x"), None);
+        assert_eq!(parse_clients("not json", SCREEN_CLASS), None);
+        assert_eq!(parse_clients("[]", SCREEN_CLASS), None);
+        assert_eq!(
+            focus_dispatch("0x55aa02").as_deref(),
+            Some("hl.dsp.focus({ window = \"address:0x55aa02\" })")
+        );
+        assert_eq!(focus_dispatch("0x55\" }) os.exit() --"), None);
+        assert_eq!(focus_dispatch("55aa02"), None);
+    }
+
+    #[test]
+    fn the_mirrors_process() {
+        let env = b"HOME=/home/you\0SDL_APP_ID=ewe-mobile-screen\0XDG_RUNTIME_DIR=/run/user/1000\0";
+        let scrcpy = b"/usr/bin/scrcpy\0--serial=s\0";
+        let fake = b"bash\0/repo/tests/fakebin/scrcpy\0--serial=s\0";
+        let adb = b"adb\0-s\0s\0shell\0CLASSPATH=/data/local/tmp/scrcpy-server.jar\0";
+        let rt = Some(&b"/run/user/1000"[..]);
+        assert!(is_mirror_process(env, scrcpy, rt));
+        assert!(is_mirror_process(env, fake, rt));
+        assert!(is_mirror_process(env, scrcpy, None));
+        assert!(
+            !is_mirror_process(env, adb, rt),
+            "scrcpy's own adb is not the mirror"
+        );
+        assert!(!is_mirror_process(env, scrcpy, Some(b"/tmp/other-session")));
+        assert!(!is_mirror_process(
+            b"SDL_APP_ID=ewe-mobile-screen-not\0",
+            scrcpy,
+            None
+        ));
+        assert!(!is_mirror_process(b"", scrcpy, None));
     }
 
     #[test]

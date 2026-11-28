@@ -65,8 +65,12 @@ export const app = $state({
   apps: { source: "", list: [], ready: false, updated: 0, fallback: false, error: "" },
   adb: null, // the debugging link: { tools: { adb, scrcpy }, paired, connected, serial, model, services }
   adbAt: 0,
-  windows: [], // scrcpy windows this app opened: { class, title, package }
-  launcherApps: true // "Show the phone's apps in the launcher"
+  windows: [], // the mirror, when it is up: { class, title, package, external? }
+  launcherApps: true, // "Show the phone's apps in the launcher"
+
+  // the clipboard both ways (FEATURE-RICH C9): here → phone is the daemon's
+  // auto-share; phone → here needs a grant only the debugging link can give
+  clip: { ready: false, busy: false, pcToPhone: { on: true, loaded: false }, phoneToPc: { state: "", app: "", fresh: false, error: "", remembered: false } }
 });
 
 const current = $derived(app.devices.find((d) => d.id === app.deviceId) ?? null);
@@ -255,6 +259,7 @@ export function resetDevice() {
   app.apps = { source: "", list: [], ready: false, updated: 0, fallback: false, error: "" };
   app.adb = null;
   app.adbAt = 0;
+  app.clip = { ready: false, busy: false, pcToPhone: { on: true, loaded: false }, phoneToPc: { state: "", app: "", fresh: false, error: "", remembered: false } };
 }
 
 /** read everything the chosen phone offers (called when it becomes usable) */
@@ -321,15 +326,40 @@ export async function loadScrcpyApps(refresh = false) {
   }
 }
 
-/** open an app: here (its own window), on the phone, or wherever it can */
-export async function openApp(a, where = "auto") {
+// The Screen page's options (each one scrcpy flag), kept in this window's
+// storage: the mirror opened for an app wears them too.
+const SCREEN_OPTS = "ewe-mobile.screen";
+export const SCREEN_DEFAULTS = Object.freeze({ screenOff: false, audio: true, stayAwake: false, quality: "balanced", quick: false });
+export function loadScreenOpts() {
   try {
-    const went = await api.appOpen(app.deviceId, a.package, a.name, where);
-    if (went === "here") {
-      toast(`Opening **${a.name}** in its own window…`);
+    const saved = JSON.parse(localStorage.getItem(SCREEN_OPTS) || "null");
+    if (saved && typeof saved === "object") return { ...SCREEN_DEFAULTS, ...saved };
+  } catch {
+    /* defaults */
+  }
+  return { ...SCREEN_DEFAULTS };
+}
+export function saveScreenOpts(opts) {
+  try {
+    localStorage.setItem(SCREEN_OPTS, JSON.stringify(opts));
+  } catch {
+    /* a private window */
+  }
+}
+
+/**
+ * open an app: here (in the phone's screen window — the mirror comes forward,
+ * or opens with the app in it), on the phone, or wherever it can (C3′)
+ */
+export async function openApp(a, where = "auto") {
+  const phone = current?.name ?? "the phone";
+  try {
+    const r = await api.appOpen(app.deviceId, a.package, where, loadScreenOpts());
+    if (r?.where === "here") {
+      toast(r.mirror === "opened" ? `Opening **${a.name}** in ${phone}’s screen window…` : `**${a.name}** is in ${phone}’s screen window`, r.mirror === "opened" ? "info" : "success");
       setTimeout(loadWindows, 1500);
-    } else toast(`**${a.name}** opened on ${current?.name ?? "the phone"}`, "success");
-    return went;
+    } else toast(`**${a.name}** opened on ${phone}`, "success");
+    return r?.where ?? "";
   } catch (e) {
     fail(e, `Couldn’t open ${a.name}.`);
     return "";
@@ -395,8 +425,9 @@ export async function loadWindows() {
 
 export async function startScreen(opts) {
   try {
-    await api.screenStart(app.deviceId, opts);
-    toast(`Mirroring **${current?.name ?? "the phone"}** in its own window`, "success");
+    const how = await api.screenStart(app.deviceId, opts);
+    const phone = current?.name ?? "the phone";
+    toast(how === "opened" ? `Mirroring **${phone}** in its own window` : `**${phone}**’s screen is already open — it’s in front now`, "success");
     setTimeout(loadWindows, 800);
     return true;
   } catch (e) {
@@ -413,6 +444,48 @@ export async function stopWindow(cls) {
   }
   app.windows = app.windows.filter((w) => w.class !== cls);
   loadWindows();
+}
+
+// ── the clipboard both ways ─────────────────────────────────────────────────
+
+let clipSeq = 0;
+/**
+ * read both directions; with the debugging link up, phone → here is allowed
+ * on the way when it is missing. `again`: allow even when the phone says it
+ * has it (the row's "Allow again").
+ */
+export async function loadClipboard(again = false) {
+  const id = app.deviceId;
+  if (!id) return;
+  const mine = ++clipSeq;
+  app.clip.busy = true;
+  try {
+    const r = await (again ? api.clipboardAllow(id) : api.clipboardState(id));
+    if (mine !== clipSeq || id !== app.deviceId) return;
+    app.clip = { ready: true, busy: false, pcToPhone: r.pcToPhone, phoneToPc: r.phoneToPc };
+    if (r.phoneToPc?.fresh) {
+      toast("What you copy on the phone now pastes here. If the phone asks **“Allow access to all device logs?”**, tap Allow.", "success");
+    } else if (again && r.phoneToPc?.state !== "granted") {
+      toast(r.phoneToPc?.error || "The phone didn’t take it.", "warning");
+    }
+  } catch (e) {
+    if (mine !== clipSeq || id !== app.deviceId) return;
+    app.clip = { ...app.clip, ready: true, busy: false };
+    if (again) fail(e, "Couldn’t allow it over the debugging link.");
+  }
+}
+
+/** here → phone: the clipboard plugin's auto-share */
+export async function setAutoShare(on) {
+  const was = app.clip.pcToPhone.on;
+  app.clip.pcToPhone.on = on;
+  try {
+    await api.clipboardAutoShare(app.deviceId, on);
+    toast(on ? "What you copy here goes to the phone" : "What you copy here stays here", "success");
+  } catch (e) {
+    app.clip.pcToPhone.on = was;
+    fail(e, "Couldn’t change that setting.");
+  }
 }
 
 export async function loadLauncherSetting() {

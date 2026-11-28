@@ -22,6 +22,7 @@
 mod adb;
 mod apps;
 mod bus;
+mod clip;
 mod contacts;
 mod crash;
 mod events;
@@ -215,6 +216,9 @@ pub fn run() {
             screen::screen_start,
             screen::window_stop,
             screen::windows_state,
+            clip::clipboard_state,
+            clip::clipboard_allow,
+            clip::clipboard_autoshare,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ewe Mobile");

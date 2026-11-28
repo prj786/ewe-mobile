@@ -24,6 +24,11 @@
 //                     (default: connected)
 //   stock=1           the phone runs the stock KDE Connect app: no apps list
 //   mirror=1          the mirrored screen is up
+//   clip=missing|granted|noapp|remembered|off
+//                     the clipboard both ways: phone → here not allowed yet
+//                     (the page allows it over the link, default) / allowed /
+//                     ewe Mobile for Android isn't on the phone / allowed
+//                     earlier, link down now / here → phone switched off
 //   still             no transitions or animations (screenshots)
 //   slow=<command>    that command never answers (loading states)
 //   trace=1           every command the page sends, on the console
@@ -172,6 +177,19 @@ export function install(params) {
   let paired = ["paired", "connected"].includes(adbMode);
   let connected = adbMode === "connected";
   let launcherApps = true;
+  const clipMode = params.get("clip") || "missing";
+  let clipGranted = clipMode === "granted" || clipMode === "remembered";
+  let autoShare = clipMode !== "off";
+  const clipboardState = (again) => {
+    const phoneToPc = (() => {
+      if (!connected) return clipGranted ? { state: "granted", app: "io.github.prj786.ewemobile.debug", fresh: false, error: "", remembered: true } : { state: "no-link", app: "", fresh: false, error: "", remembered: false };
+      if (clipMode === "noapp") return { state: "no-app", app: "", fresh: false, error: "" };
+      const fresh = again || !clipGranted;
+      clipGranted = true;
+      return { state: "granted", app: "io.github.prj786.ewemobile.debug", fresh, error: "" };
+    })();
+    return { pcToPhone: { on: autoShare, loaded: phone.reachable }, phoneToPc };
+  };
   const adbStatus = () => {
     const tools = adbMode === "none" ? { adb: false, scrcpy: false } : { adb: true, scrcpy: true };
     const services = [];
@@ -360,14 +378,17 @@ export function install(params) {
       new Promise((resolve) =>
         later(1500, () => resolve({ updated: now, apps: APPS.map(({ icon, ...a }) => ({ ...a, icon: "" })) }))
       ),
-    app_open: ({ package: pkg, name, where }) => {
+    // C3′: "here" is the phone's screen window — brought forward when it is
+    // up, else opened with the app in it
+    app_open: ({ package: pkg, where }) => {
       if (!connected && where === "here") throw new Error("The phone isn’t connected for debugging.");
       if (where === "phone" || (where === "auto" && !connected)) {
         if (stock) throw new Error(`${phone.name} runs the stock KDE Connect app, which can’t open apps. Install ewe Mobile on it.`);
-        return "phone";
+        return { where: "phone", mirror: null };
       }
-      later(800, () => windows.push({ class: `ewe-mobile-app-${pkg}`, title: name, package: pkg }));
-      return "here";
+      if (windows.some((w) => w.class === "ewe-mobile-screen")) return { where: "here", mirror: "focused" };
+      later(800, () => windows.push({ class: "ewe-mobile-screen", title: phone.name, package: pkg }));
+      return { where: "here", mirror: "opened" };
     },
     launcher_setting: () => launcherApps,
     set_launcher_setting: ({ on }) => {
@@ -388,8 +409,9 @@ export function install(params) {
     },
     tools_offer: () => true,
     screen_start: () => {
+      if (windows.some((w) => w.class === "ewe-mobile-screen")) return "focused";
       later(500, () => windows.push({ class: "ewe-mobile-screen", title: phone.name, package: null }));
-      return null;
+      return "opened";
     },
     window_stop: ({ class: cls }) => {
       const i = windows.findIndex((w) => w.class === cls);
@@ -397,6 +419,12 @@ export function install(params) {
       return i >= 0;
     },
     windows_state: () => ({ windows: [...windows], died: [] }),
+    clipboard_state: () => new Promise((resolve) => later(connected ? 700 : 100, () => resolve(clipboardState(false)))),
+    clipboard_allow: () => new Promise((resolve) => later(700, () => resolve(clipboardState(true)))),
+    clipboard_autoshare: ({ on }) => {
+      autoShare = on;
+      return null;
+    },
     open_file: () => null,
     open_link: ({ url }) => {
       console.info("open", url);

@@ -14,14 +14,14 @@ plan and the contracts between the pieces: `docs/ECOSYSTEM.md`.
 
 | Page | What it does |
 | --- | --- |
-| **Phone** | The device at a glance: battery, mobile signal, ring it, send the clipboard or files, open its storage, the newest messages and notifications |
+| **Phone** | The device at a glance: battery, mobile signal, ring it, send the clipboard or files, open its storage, the newest messages and notifications. **Clipboard both ways**: copy here, paste on the phone (KDE Connect's auto-share, a switch) and copy on the phone, paste here (allowed once over the screen link — below) |
 | **Messages** | SMS and MMS as conversations: names and photos from the phone's contacts, picture attachments, links, search, new message to a contact or a number. A sent message shows as "Sending…" until the phone confirms it |
 | **Contacts** | The phone's address book: search, message, have the phone dial, copy a number. Readable while the phone is away |
 | **Notifications** | What the phone is showing, by app: dismiss (on the phone too), reply to the ones that take a reply |
 | **Media** | The phone's player: play, pause, skip, seek, volume, which player |
 | **Files** | Send files (drop them anywhere on the window), text and links; browse the phone's storage in ewe Files; open what the phone sent |
-| **Screen** | The phone's screen in a window on this computer (scrcpy over adb). Says what it costs first, pairs with the six-digit code once, then one button: Mirror — with the phone's screen off, sound here, stay awake and a quality pick |
-| **Apps** | The phone's apps with their real icons (from ewe Mobile for Android), kept while the phone is away, search; a click opens an app in its own window here when the debugging link is up, else on the phone; a menu offers both. Each app can also sit in the launcher (Super+D) |
+| **Screen** | The phone's screen in a window on this computer (scrcpy over adb). Says what it costs first, pairs with the six-digit code once, then one button: Mirror — with the phone's screen off, sound here, quick response, stay awake and a quality pick |
+| **Apps** | The phone's apps with their real icons (from ewe Mobile for Android), kept while the phone is away, search; a click opens an app in the phone's screen window here when the debugging link is up (the window comes forward, or opens with the app in it), else on the phone; a menu offers both. Each app can also sit in the launcher (Super+D) |
 | **Remote** | This computer's mouse and keyboard on the phone: a pad for the pointer (tap, swipe, long-press, turn the page, Back / Home / Recents) and a box that types into the field open on the phone. The phone has to allow it once — see below |
 | **Devices** | Pair and unpair, pick the phone in use, name this computer, switch single features on and off |
 
@@ -163,18 +163,58 @@ that refuse to run while developer options is on (some do).
   launcher entries read the same files.
 - **C3**: the verbs below. **C4**: scrcpy is started with `SDL_APP_ID`
   (scrcpy 5 is SDL3), so the mirrored screen has the class
-  `ewe-mobile-screen` with the phone's name as its title, and one app has
-  `ewe-mobile-app-<package>` with the app's name — Hyprland floats the
-  first at a phone's shape and tiles the rest. One launcher entry per app
-  is written as C4 lists it, hidden (`NoDisplay=true`, kept for the dock's
-  icon) while "Show the phone's apps in the launcher" is off.
+  `ewe-mobile-screen` with the phone's name as its title — Hyprland floats
+  it at a phone's shape. One launcher entry per app is written as C4 lists
+  it (no `StartupWMClass` since C3′: the app's window is the screen's),
+  hidden (`NoDisplay=true`) while "Show the phone's apps in the launcher"
+  is off.
 
-"Open here" is `scrcpy --new-display=1280x800/160 --flex-display
---no-vd-system-decorations --start-app=+<package>`: a virtual display of
-its own that follows the window, and `+` stops the app first so one that is
-open on the phone moves here. scrcpy's windows are their own processes and
-outlive this app; an adb server this app started is stopped when the
-window closes, unless a window of ours still needs it.
+**An app "here" opens in the phone's screen window** (C3′,
+`docs/FEATURE-RICH.md`; until 0.2.x it was a scrcpy virtual display per
+app, which "not really worked"). There is one mirror per phone. When it is
+up — Hyprland shows a window of class `ewe-mobile-screen` (`hyprctl -j
+clients`), or its scrcpy is running in this session (found in `/proc` by
+its `SDL_APP_ID`) — the app is started on the phone's own screen over adb
+(`cmd package resolve-activity` → `am start -n <component>` as a launcher
+would, `monkey` when that names nothing; the package checked first, the
+phone's answer only taken back as a component of that package) and the
+window is focused with the Lua dispatch ewe's Hyprland takes
+(`hl.dsp.focus({ window = "address:0x…" })`; a minimized one is brought
+back to the workspace first). Otherwise the mirror opens with
+`--start-app=<package>` (no `+`: nothing is force-stopped). The phone is
+woken first; one that was asleep or locked keeps its own screen dark
+(`--turn-screen-off`) and stays awake (`--keep-active`) while the window is
+open. `--screen` and Mirror bring an open mirror forward instead of
+opening a second. scrcpy's windows are their own processes and outlive
+this app; an adb server this app started is stopped when the window
+closes, unless a mirror still needs it.
+
+**The mirror's sound** (C11): scrcpy's own 50 ms sound buffer runs dry over
+Wi-Fi (choppy sound). Smooth, the default: `--audio-buffer=150
+--video-buffer=100` (the picture waits for the sound, ~50 ms apart). "Quick
+response" on the Screen page: `--audio-buffer=100` and no picture buffer —
+for games. No sound, no buffers. Never `--audio-source` (the default plays
+it here) and never `--no-clipboard-autosync` (while mirrored, scrcpy carries
+the clipboard both ways).
+
+**The clipboard both ways** (C9). Here → phone is `kdeconnectd`'s clipboard
+plugin; its auto-share (on by default) is a key in its own settings file,
+`~/.config/kdeconnect/<device>/kdeconnect_clipboard/config` (`[General]
+autoShare=`), which the Phone page's switch writes, followed by the
+daemon's `org.kde.kdeconnect.config.configChanged` on
+`/kdeconnect/<device>/kdeconnect_clipboard` so it re-reads it. Phone → here:
+Android 10+ lets no background app read the clipboard, unless it holds
+`READ_LOGS` — which only a computer can grant, over adb. Whenever the
+debugging link is up (the Screen or Phone page sees it, or a verb uses it)
+and the grant is missing, ewe Mobile grants it to the ewe Mobile for
+Android id(s) on the phone (`pm list packages`): `pm grant <id>
+android.permission.READ_LOGS` and `appops set <id> SYSTEM_ALERT_WINDOW
+allow`, checked first (`dumpsys package`, `appops get`) and read again
+after, then the C1 trigger `ewe:clipboard` so the app starts watching.
+What was found is kept in `$XDG_CACHE_HOME/ewe-mobile/<device>/clipboard.json`
+(a verb does it once; the page says "on" while the link is down). Android
+13+ may ask once on the phone, "Allow access to all device logs?". Never
+`am force-stop`: Android would switch the app's accessibility service off.
 
 **eep and the entries.** eep's card rules (`eep/docs/CARD.md`) give every
 launcher app a `~/Applications` card, and have no skip mark yet. The
@@ -195,11 +235,11 @@ ewe-mobile --apps [--device <id>]
      "source":"phone|cache|none","updated":1764170000000,
      "apps":[{"package":"com.whatsapp","name":"WhatsApp","sys":false,"icon":"/home/u/.cache/ewe-mobile/<id>/icons/com.whatsapp.png"}]}
 ewe-mobile --open-app <package> [--here|--phone] [--device <id>]
-    {"ok":true,"package":"com.whatsapp","where":"here","class":"ewe-mobile-app-com.whatsapp","pid":1234}
-    {"ok":true,"package":"com.whatsapp","where":"phone","class":null,"pid":null}
-    --here: its own window here (needs adb); --phone: on the phone's screen (C1); neither: here when adb is connected, else phone
+    {"ok":true,"package":"com.whatsapp","where":"here","window":"screen","class":"ewe-mobile-screen","mirror":"opened|focused|running","pid":1234|null}
+    {"ok":true,"package":"com.whatsapp","where":"phone","window":null,"class":null,"mirror":null,"pid":null}
+    --here: in the phone's screen window here (needs adb; C3′); --phone: on the phone's screen (C1); neither: here when adb is connected, else phone
 ewe-mobile --screen [--device <id>]
-    {"ok":true,"class":"ewe-mobile-screen","title":"Pixel 9 Pro XL","pid":1234}
+    {"ok":true,"class":"ewe-mobile-screen","title":"Pixel 9 Pro XL","mirror":"opened|focused|running","pid":1234|null}
 ewe-mobile --adb-status [--device <id>]
     {"ok":true,"tools":{"adb":true,"scrcpy":true,"packages":["android-tools","scrcpy"]},"paired":true,"connected":true,
      "serial":"adb-…._adb-tls-connect._tcp","model":"Pixel 9 Pro XL","services":[{"name":"adb-…","kind":"connect","host":"192.168.1.5","port":39855}],"devices":[…]}

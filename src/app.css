@@ -1459,15 +1459,6 @@ code {
   .appcell__more:has([aria-expanded="true"]) {
     opacity: 1;
   }
-  .appcell__here {
-    position: absolute;
-    top: var(--space-xs);
-    left: var(--space-xs);
-    width: var(--space-s);
-    height: var(--space-s);
-    border-radius: var(--full);
-    background: var(--success);
-  }
   .appsbar {
     display: flex;
     align-items: center;

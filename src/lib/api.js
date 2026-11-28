@@ -83,8 +83,13 @@ export const apps = (device) => invoke("apps", { device });
 export const appsRefresh = (device) => invoke("apps_refresh", { device });
 /** the fallback list from `scrcpy --list-apps` (cached a day unless refresh) */
 export const appsScrcpy = (device, refresh = false) => invoke("apps_scrcpy", { device, refresh });
-/** where: here | phone | auto; resolves to where it went */
-export const appOpen = (device, pkg, name, where = "auto") => invoke("app_open", { device, package: pkg, name, where });
+/**
+ * where: here (in the phone's screen window) | phone | auto; opts: the Screen
+ * page's options, for a mirror opened for the app. Resolves to
+ * { where: here | phone, mirror: opened | focused | running | null }.
+ */
+export const appOpen = (device, pkg, where = "auto", opts = null) =>
+  invoke("app_open", { device, package: pkg, where, opts: opts ? screenOptsArg(opts) : null });
 export const launcherSetting = () => invoke("launcher_setting");
 export const setLauncherSetting = (on) => invoke("set_launcher_setting", { on });
 export const adbStatus = (device) => invoke("adb_status", { device });
@@ -93,12 +98,30 @@ export const adbPair = (host, port, code) => invoke("adb_pair", { host, port, co
 export const adbConnect = (host, port) => invoke("adb_connect", { host, port });
 /** Komble on the missing package; false = no Komble */
 export const toolsOffer = () => invoke("tools_offer");
-/** opts: { screenOff, audio, stayAwake, quality } */
-export const screenStart = (device, opts) =>
-  invoke("screen_start", { device, opts: { screen_off: !!opts.screenOff, audio: opts.audio !== false, stay_awake: !!opts.stayAwake, quality: opts.quality || "balanced" } });
+/** the page's options as the backend names them (C11: quick = "Quick response") */
+const screenOptsArg = (opts) => ({
+  screen_off: !!opts.screenOff,
+  audio: opts.audio !== false,
+  stay_awake: !!opts.stayAwake,
+  quality: opts.quality || "balanced",
+  quick: !!opts.quick
+});
+/** opts: { screenOff, audio, stayAwake, quality, quick }; resolves to opened | focused | running */
+export const screenStart = (device, opts) => invoke("screen_start", { device, opts: screenOptsArg(opts) });
 export const windowStop = (cls) => invoke("window_stop", { class: cls });
-/** { windows: [{ class, title, package }], died: [{ class, title, package, ok, words }] } */
+/** { windows: [{ class, title, package, external? }], died: [{ class, title, package, ok, words }] } */
 export const windowsState = () => invoke("windows_state");
+
+// the clipboard both ways (FEATURE-RICH C9)
+/**
+ * { pcToPhone: { on, loaded }, phoneToPc: { state: granted | missing | no-app | no-link | error,
+ *   app, fresh, error, remembered? } } — with the debugging link up, a missing grant is given on the way
+ */
+export const clipboardState = (device) => invoke("clipboard_state", { device });
+/** grant again even when the phone says it has it, and tell the app */
+export const clipboardAllow = (device) => invoke("clipboard_allow", { device });
+/** here → phone: the clipboard plugin's auto-share */
+export const clipboardAutoShare = (device, on) => invoke("clipboard_autoshare", { device, on });
 
 // this computer
 export const openFile = (path, reveal = false) => invoke("open_file", { path, reveal });

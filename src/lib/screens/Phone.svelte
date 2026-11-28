@@ -4,11 +4,19 @@
    * mobile signal), the things you do to a phone from a desk — ring it, hand
    * it the clipboard or a file, open its storage — and the newest of what is
    * waiting on it. Every block leads to the page that has the rest.
+   *
+   * "Clipboard both ways" (FEATURE-RICH C9): copy here, paste on the phone —
+   * KDE Connect's auto-share, switchable; copy on the phone, paste here —
+   * Android allows that only to an app a computer has allowed over the
+   * debugging link, which ewe Mobile does by itself once the link is up.
    */
+  import { untrack } from "svelte";
   import Icon from "../components/ui/Icon.svelte";
+  import Toggle from "../components/ui/Toggle.svelte";
   import Avatar from "../components/Avatar.svelte";
   import {
-    app, view, ring, ping, sendClipboard, chooseAndSendFiles, openStorage, openThread, mediaDo
+    app, view, ring, ping, sendClipboard, chooseAndSendFiles, openStorage, openThread, mediaDo,
+    loadClipboard, setAutoShare
   } from "../state.svelte.js";
   import { batteryIcon, signalIcon, deviceIcon, when, snippet } from "../format.js";
 
@@ -31,6 +39,19 @@
       view.can("ping") && { id: "ping", icon: "ping", title: "Ping", desc: "A test notification on the phone", run: ping }
     ].filter(Boolean)
   );
+
+  // the clipboard both ways
+  const clipShown = $derived(!!d?.paired && (d?.supported ?? []).includes("clipboard"));
+  const clipOff = $derived(on && !view.can("clipboard")); // switched off for this phone under Devices
+  const here = $derived(app.clip.pcToPhone);
+  const there = $derived(app.clip.phoneToPc);
+  // on the way in, and whenever the phone comes into reach or another one
+  // is picked: look again (with the link up, a missing grant is given then).
+  // Keyed on a string: a fresh devices list (same phone) is no reason.
+  const clipKey = $derived(clipShown && d?.id ? `${d.id}/${on}` : "");
+  $effect(() => {
+    if (clipKey) untrack(() => loadClipboard());
+  });
 
   function go(route) {
     app.route = route;
@@ -92,6 +113,57 @@
             </button>
           {/each}
         </div>
+      </section>
+    {/if}
+
+    {#if clipShown}
+      <section class="group">
+        <div class="ewe-section"><h2 class="ewe-section__title ewe-section__title--overline">Clipboard both ways</h2></div>
+        <div class="ewe-list">
+          <div class="ewe-row ewe-row--tall" class:is-dim={clipOff}>
+            <span class="ewe-row__lead"><Icon name="clipboard" /></span>
+            <div class="ewe-row__text">
+              <div class="ewe-row__title">Copy here, paste on the phone</div>
+              <div class="ewe-row__desc">
+                {#if clipOff}The clipboard is switched off for this phone under Devices.
+                {:else if here.on}On: what you copy on this computer is on the phone’s clipboard too.
+                {:else}Off: what you copy here stays here. Send clipboard hands it over once.{/if}
+              </div>
+            </div>
+            <div class="ewe-row__trail">
+              <Toggle on={here.on && !clipOff} disabled={clipOff || !app.clip.ready} label="Copy here, paste on the phone" toggled={setAutoShare} />
+            </div>
+          </div>
+          <div class="ewe-row ewe-row--tall" class:is-dim={clipOff}>
+            <span class="ewe-row__lead"><Icon name="phone" /></span>
+            <div class="ewe-row__text">
+              <div class="ewe-row__title">Copy on the phone, paste here</div>
+              <div class="ewe-row__desc">
+                {#if clipOff}The clipboard is switched off for this phone under Devices.
+                {:else if there.state === "granted"}On{there.remembered ? ", allowed over the screen link" : ""}. The phone may ask once, “Allow access to all device logs?” — tap Allow.
+                {:else if there.state === "no-app"}Needs ewe Mobile for Android on the phone; the stock KDE Connect app can’t.
+                {:else if there.state === "missing" || there.state === "error"}{there.error || "The phone didn’t take it."}
+                {:else if !app.clip.ready || app.clip.busy}Looking…
+                {:else}Android lets a phone app read its clipboard only when a computer allows it. Switch on the screen link once to allow it.{/if}
+              </div>
+            </div>
+            <div class="ewe-row__trail">
+              {#if app.clip.busy}
+                <span class="ewe-spinner ewe-spinner--sm ewe-spinner--neutral"></span>
+              {:else if clipOff}
+                <button type="button" class="ewe-btn ewe-btn--ghost ewe-btn--sm" onclick={() => go("devices")}>Devices</button>
+              {:else if there.state === "granted"}
+                <span class="ewe-badge ewe-badge--success"><span class="ewe-badge__label">On</span></span>
+              {:else if there.state === "missing" || there.state === "error"}
+                <!-- the link was up when it was looked at: try it again (a link gone since reads as no-link) -->
+                <button type="button" class="ewe-btn ewe-btn--secondary ewe-btn--sm" onclick={() => loadClipboard(true)}>Try again</button>
+              {:else if there.state === "no-link"}
+                <button type="button" class="ewe-btn ewe-btn--secondary ewe-btn--sm" onclick={() => go("screen")}>Screen link</button>
+              {/if}
+            </div>
+          </div>
+        </div>
+        <p class="note">While the phone’s screen is mirrored here, the clipboard goes both ways by itself.</p>
       </section>
     {/if}
 

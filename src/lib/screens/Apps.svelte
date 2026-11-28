@@ -2,10 +2,11 @@
   /**
    * Apps: the phone's apps on this computer. The list comes from ewe Mobile
    * for Android (C1), is kept while the phone is away (C2), and each app
-   * opens with one click — in its own window here when the debugging link
-   * is up, on the phone otherwise; the ⋯ menu offers both. A phone running
-   * the stock KDE Connect app sends no list; with adb connected, scrcpy's
-   * list stands in (names only, so letter tiles).
+   * opens with one click — in the phone's screen window here when the
+   * debugging link is up (C3′: it starts on the phone and the mirror comes
+   * forward, or opens with it), on the phone otherwise; the ⋯ menu offers
+   * both. A phone running the stock KDE Connect app sends no list; with adb
+   * connected, scrcpy's list stands in (names only, so letter tiles).
    */
   import { onMount } from "svelte";
   import Icon from "../components/ui/Icon.svelte";
@@ -13,7 +14,7 @@
   import Menu from "../components/ui/Menu.svelte";
   import Toggle from "../components/ui/Toggle.svelte";
   import {
-    app, view, loadApps, refreshApps, loadScrcpyApps, openApp, loadAdb, loadWindows, setLauncherApps
+    app, view, loadApps, refreshApps, loadScrcpyApps, openApp, loadAdb, loadWindows, setLauncherApps, stopWindow
   } from "../state.svelte.js";
   import { filterApps, letterOf, readWhen } from "../apps.js";
 
@@ -26,7 +27,7 @@
   let hideSys = $state(false);
   const shown = $derived(filterApps(list, query).filter((a) => !hideSys || !a.sys));
   const sysCount = $derived(list.filter((a) => a.sys).length);
-  const openHere = $derived(new Set(app.windows.map((w) => w.package).filter(Boolean)));
+  const mirroring = $derived(view.mirroring);
   let busy = $state(""); // the package being opened
 
   async function open(a, where = "auto") {
@@ -36,8 +37,8 @@
     busy = "";
   }
   const items = (a) => [
-    { label: adbReady ? "Open here" : "Open here (needs the debugging link)", icon: "appWindow", run: () => open(a, "here"), disabled: !adbReady },
-    { label: `Open on ${name}`, icon: "phone", run: () => open(a, "phone"), disabled: !on || app.apps.fallback }
+    { label: adbReady ? "Open in the screen window" : "Open in the screen window (needs the debugging link)", icon: "screenShare", run: () => open(a, "here"), disabled: !adbReady },
+    { label: `Open on ${name} only`, icon: "phone", run: () => open(a, "phone"), disabled: !on || app.apps.fallback }
   ];
 
   let refreshing = $state(false);
@@ -64,7 +65,7 @@
       <div class="ewe-headerbar__titles">
         <h1 class="ewe-headerbar__title">Apps</h1>
         <p class="ewe-headerbar__subtitle">
-          {#if adbReady}Open {name}’s apps in their own windows here, or on the phone.{:else}Open {name}’s apps on the phone from here — or here, once the Screen page’s link is set up.{/if}
+          {#if adbReady}An app you pick opens in {name}’s screen window on this computer.{:else}Open {name}’s apps on the phone from here — or in its screen window here, once the Screen page’s link is set up.{/if}
         </p>
       </div>
       <div class="ewe-headerbar__actions">
@@ -115,7 +116,7 @@
               <button
                 type="button"
                 class="appcell__btn"
-                title={adbReady ? `Open ${a.name} here` : `Open ${a.name} on ${name}`}
+                title={adbReady ? `Open ${a.name} in ${name}’s screen window` : `Open ${a.name} on ${name}`}
                 disabled={busy === a.package || (!adbReady && (!on || app.apps.fallback))}
                 onclick={() => open(a)}
               >
@@ -126,7 +127,6 @@
                 {/if}
                 <span class="appcell__name">{a.name}</span>
               </button>
-              {#if openHere.has(a.package)}<span class="appcell__here" title="Open here"></span>{/if}
               <span class="appcell__more"><Menu label="More for {a.name}" items={items(a)} /></span>
             </div>
           {/each}
@@ -139,21 +139,28 @@
         <div class="ewe-list">
           {#if !adbReady}
             <div class="ewe-row">
-              <span class="ewe-row__lead"><Icon name="appWindow" /></span>
+              <span class="ewe-row__lead"><Icon name="screenShare" /></span>
               <div class="ewe-row__text">
                 <div class="ewe-row__title">Apps open on the phone for now</div>
-                <div class="ewe-row__desc">With the debugging link set up, each app opens in its own window on this computer.</div>
+                <div class="ewe-row__desc">With the debugging link set up, an app opens in the phone’s screen window on this computer — the window comes up with the app in it.</div>
               </div>
               <div class="ewe-row__trail"><button type="button" class="ewe-btn ewe-btn--secondary ewe-btn--sm" onclick={() => (app.route = "screen")}>Set it up</button></div>
             </div>
-          {/if}
-          {#if app.windows.some((w) => w.package)}
+          {:else}
             <div class="ewe-row">
-              <span class="ewe-row__lead"><Icon name="appWindow" /></span>
+              <span class="ewe-row__lead"><Icon name="screenShare" /></span>
               <div class="ewe-row__text">
-                <div class="ewe-row__title">Open here now</div>
-                <div class="ewe-row__desc">{app.windows.filter((w) => w.package).map((w) => w.title).join(", ")}</div>
+                <div class="ewe-row__title">{mirroring ? `${name}’s screen is open` : "Apps open in the phone’s screen window"}</div>
+                <div class="ewe-row__desc">
+                  {#if mirroring}An app you pick starts on the phone and shows in that window, which comes to the front.{:else}The first app you pick opens the window with the app in it; the next ones show up in the same window.{/if}
+                </div>
               </div>
+              {#if mirroring}
+                <div class="ewe-row__trail">
+                  <span class="ewe-badge ewe-badge--success"><span class="ewe-badge__label">Open</span></span>
+                  <button type="button" class="ewe-btn ewe-btn--secondary ewe-btn--sm" onclick={() => stopWindow("ewe-mobile-screen")}><Icon name="stop" /> Stop</button>
+                </div>
+              {/if}
             </div>
           {/if}
           {#if !app.apps.fallback}
@@ -161,7 +168,7 @@
               <span class="ewe-row__lead"><Icon name="rocket" /></span>
               <div class="ewe-row__text">
                 <div class="ewe-row__title">Show the phone’s apps in the launcher</div>
-                <div class="ewe-row__desc">Each one as “WhatsApp · On {name}” in Super+D, and in the dock when it is open here.</div>
+                <div class="ewe-row__desc">Each one as “WhatsApp · On {name}” in Super+D. It opens in the phone’s screen window while the link is up, else on the phone.</div>
               </div>
               <div class="ewe-row__trail"><Toggle on={app.launcherApps} label="Show the phone’s apps in the launcher" toggled={setLauncherApps} /></div>
             </div>

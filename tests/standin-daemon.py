@@ -7,10 +7,14 @@ it takes the daemon's name.
     standin-daemon.py <fixture.json> <log file> [--stock]
 
   fixture.json   the C1 commandList object (the "ewe" marker and the apps)
-  log file       every triggerCommand key is appended here, one per line
+  log file       every triggerCommand key is appended here, one per line,
+                 and every `org.kde.kdeconnect.config.configChanged` signal
+                 heard as "configChanged <path>" (what the real daemon
+                 re-reads a plugin's settings on)
   --stock        the phone runs the stock app: no remotecommands object at all
 
-The device: id abc123, name "Pixel 9", paired and in reach, type phone.
+The device: id abc123, name "Pixel 9", paired and in reach, type phone,
+with a clipboard plugin (auto-share on).
 Sending SIGUSR1 makes it emit `commandsChanged` with a one-app list.
 """
 import json
@@ -49,7 +53,7 @@ class Device(dbus.service.Object):
     PROPS = {
         "name": "Pixel 9", "type": "phone", "isReachable": True, "isPaired": True,
         "pairState": dbus.Int32(3), "isPairRequested": False, "isPairRequestedByPeer": False,
-        "verificationKey": "ABCD", "supportedPlugins": dbus.Array(["kdeconnect_remotecommands", "kdeconnect_notifications"], signature="s"),
+        "verificationKey": "ABCD", "supportedPlugins": dbus.Array(["kdeconnect_remotecommands", "kdeconnect_notifications", "kdeconnect_clipboard"], signature="s"),
     }
 
     @dbus.service.method("org.freedesktop.DBus.Properties", in_signature="s", out_signature="a{sv}")
@@ -62,7 +66,17 @@ class Device(dbus.service.Object):
 
     @dbus.service.method("org.kde.kdeconnect.device", out_signature="as")
     def loadedPlugins(self):
-        return ["kdeconnect_remotecommands", "kdeconnect_notifications"]
+        return ["kdeconnect_remotecommands", "kdeconnect_notifications", "kdeconnect_clipboard"]
+
+
+class Clipboard(dbus.service.Object):
+    @dbus.service.method("org.freedesktop.DBus.Properties", in_signature="s", out_signature="a{sv}")
+    def GetAll(self, iface):
+        return {"isAutoShareDisabled": False}
+
+    @dbus.service.method("org.kde.kdeconnect.device.clipboard")
+    def sendClipboard(self):
+        pass
 
 
 class RemoteCommands(dbus.service.Object):
@@ -93,6 +107,16 @@ class RemoteCommands(dbus.service.Object):
 name = dbus.service.BusName("org.kde.kdeconnect", bus)
 daemon = Daemon(bus, ROOT)
 device = Device(bus, DEV)
+clipboard = Clipboard(bus, DEV + "/clipboard")
+
+
+def config_changed(*_args, path=None):
+    with open(log, "a") as f:
+        f.write("configChanged %s\n" % path)
+
+
+bus.add_signal_receiver(config_changed, signal_name="configChanged",
+                        dbus_interface="org.kde.kdeconnect.config", path_keyword="path")
 rc = None if stock else RemoteCommands(bus, DEV + "/remotecommands")
 if rc is not None:
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, lambda *_: (rc.change(), True)[1])

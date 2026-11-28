@@ -12,7 +12,9 @@
 //! - **C4**: one launcher entry per app
 //!   (`~/.local/share/applications/ewe-mobile-app-<pkg>.desktop`), hidden
 //!   behind the setting "Show the phone's apps in the launcher", plus the
-//!   entry for the mirrored screen.
+//!   entry for the mirrored screen. Since C3′ an app opens inside the
+//!   mirror, so its entry names no window class of its own: the window is
+//!   `ewe-mobile-screen`'s.
 //!
 //! Nothing here trusts the phone, and nothing here goes through a shell.
 
@@ -221,10 +223,15 @@ pub async fn apps_live(bus: &Bus, device: &str) -> Result<Option<Vec<App>>, Stri
         .and_then(|raw| parse_commands(&raw)))
 }
 
+/// The `ewe:` keys this app sends (C1; C9 adds `ewe:clipboard`: the phone
+/// may read its clipboard now — it starts watching).
+pub const EWE_KEYS: [&str; 2] = ["ewe:refresh", "ewe:clipboard"];
+
 /// Ask the phone for something by key: a package starts that app on its
-/// screen, `ewe:refresh` sends the list again.
+/// screen, `ewe:refresh` sends the list again, `ewe:clipboard` has the app
+/// look at its clipboard permission again.
 pub async fn trigger(bus: &Bus, device: &str, key: &str) -> Result<(), String> {
-    if !(key == "ewe:refresh" || package_ok(key)) {
+    if !(EWE_KEYS.contains(&key) || package_ok(key)) {
         return Err("unknown-app".into());
     }
     let path = format!("{}/remotecommands", dev_path(device)?);
@@ -393,7 +400,9 @@ pub fn entries_dir() -> PathBuf {
     tools::data_home().join("applications")
 }
 
-pub fn app_class(package: &str) -> String {
+/// The launcher entry's name for one app, without `.desktop` (until C3′
+/// also its window's class; apps open inside the mirror now).
+pub fn entry_id(package: &str) -> String {
     format!("ewe-mobile-app-{package}")
 }
 
@@ -405,7 +414,9 @@ fn de_escape(s: &str) -> String {
 
 /// The text of one app's entry. `X-Eep-Skip` is this app's mark for eep,
 /// whose card rules give every launcher app a `~/Applications` card: these
-/// must not get one (see the report in README).
+/// must not get one (see the report in README). No `StartupWMClass`: the
+/// app opens in the phone's screen window (C3′), which is
+/// `ewe-mobile-screen.desktop`'s.
 pub fn app_entry_text(dev_id: &str, dev_name: &str, a: &Cached, show: bool) -> String {
     let icon = if a.icon.is_empty() {
         "io.github.prj786.ewe-mobile"
@@ -414,13 +425,12 @@ pub fn app_entry_text(dev_id: &str, dev_name: &str, a: &Cached, show: bool) -> S
     };
     format!(
         "[Desktop Entry]\nType=Application\nName={}\nGenericName=On {}\nComment=Opens on this PC from your phone\n\
-         Icon={}\nExec=ewe-mobile --open-app {}\nTerminal=false\nStartupWMClass={}\n\
+         Icon={}\nExec=ewe-mobile --open-app {}\nTerminal=false\n\
          Categories=X-EweMobilePhone;\n{MARK}={}\nX-Eep-Skip=true\nNoDisplay={}\n",
         de_escape(&a.name),
         de_escape(dev_name),
         de_escape(icon),
         a.package,
-        app_class(&a.package),
         dev_id,
         if show { "false" } else { "true" }
     )
@@ -494,7 +504,7 @@ pub fn write_entries(
     };
     for a in apps {
         put(
-            dir.join(format!("{}.desktop", app_class(&a.package))),
+            dir.join(format!("{}.desktop", entry_id(&a.package))),
             app_entry_text(dev_id, dev_name, a, show),
         )?;
     }
@@ -858,7 +868,10 @@ mod tests {
         assert!(wa.contains("GenericName=On Pixel 10\n"));
         assert!(wa.contains("Icon=/x/icons/com.whatsapp.png\n"));
         assert!(wa.contains("Exec=ewe-mobile --open-app com.whatsapp\n"));
-        assert!(wa.contains("StartupWMClass=ewe-mobile-app-com.whatsapp\n"));
+        assert!(
+            !wa.contains("StartupWMClass"),
+            "an app opens in the screen's window, which has its own entry"
+        );
         assert!(wa.contains("Categories=X-EweMobilePhone;\n"));
         assert!(wa.contains("X-Ewe-Mobile-App=dev1\n"));
         assert!(wa.contains("NoDisplay=false\n"));
@@ -869,6 +882,7 @@ mod tests {
         assert!(
             screen.contains("Exec=ewe-mobile --screen\n") && screen.contains("NoDisplay=true\n")
         );
+        assert!(screen.contains("StartupWMClass=ewe-mobile-screen\n"));
 
         // nothing changed: nothing written
         assert_eq!(
@@ -1001,11 +1015,15 @@ mod tests {
             // a trigger reaches the daemon; a bad key never leaves here
             trigger(&bus, "abc123", "com.whatsapp").await.unwrap();
             trigger(&bus, "abc123", "ewe:refresh").await.unwrap();
+            trigger(&bus, "abc123", "ewe:clipboard").await.unwrap();
             assert!(trigger(&bus, "abc123", "rm -rf /").await.is_err());
+            assert!(trigger(&bus, "abc123", "ewe:other").await.is_err());
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
             let log = fs::read_to_string(&trigger_log).unwrap_or_default();
             assert!(
-                log.contains("com.whatsapp\n") && log.contains("ewe:refresh\n"),
+                log.contains("com.whatsapp\n")
+                    && log.contains("ewe:refresh\n")
+                    && log.contains("ewe:clipboard\n"),
                 "{log:?}"
             );
 
@@ -1056,6 +1074,6 @@ mod tests {
         assert!(!package_ok("com/whatsapp"));
         assert!(!package_ok(&"a".repeat(256)));
         assert!(!package_ok("-x"));
-        assert_eq!(app_class("com.whatsapp"), "ewe-mobile-app-com.whatsapp");
+        assert_eq!(entry_id("com.whatsapp"), "ewe-mobile-app-com.whatsapp");
     }
 }

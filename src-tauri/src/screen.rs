@@ -6,18 +6,24 @@
 //! A headless verb opens no window, never starts kdeconnectd (a passive bus
 //! handle), spawns scrcpy detached and returns at once; it prints one JSON
 //! line and exits 0 whatever happened (house rule 5).
+//!
+//! C3′ (`docs/FEATURE-RICH.md`): "here" is the phone's screen window. There
+//! is one mirror per phone; an app opened here starts on the phone's own
+//! screen and the mirror comes forward — or opens with the app in it.
 
 use std::sync::Mutex;
 
 use serde_json::{json, Value as Json};
 use tauri::State;
 
-use crate::adb::{self, ScreenOpts};
+use crate::adb::{self, ScreenOpts, SCREEN_CLASS};
 use crate::apps;
 use crate::bus::Bus;
+use crate::clip;
 use crate::kdc::{self, Link};
 
-/// A scrcpy window this process started: the mirrored screen or one app.
+/// A scrcpy window this process started: the mirrored screen (`package`:
+/// the app it was opened for, if one).
 struct Win {
     class: String,
     title: String,
@@ -77,6 +83,13 @@ impl Windows {
                 Err(_) => false,
             });
         }
+        // a mirror someone else started (a launcher entry, the dock) is the
+        // same window to the page: it shows as up and Stop ends it
+        if !up.iter().any(|w| w["class"] == SCREEN_CLASS) {
+            if let Some(pid) = adb::mirror_pid() {
+                up.push(json!({ "class": SCREEN_CLASS, "title": "", "package": null, "external": true, "pid": pid }));
+            }
+        }
         json!({ "windows": up, "died": died })
     }
     fn stop(&self, class: &str) -> bool {
@@ -94,13 +107,24 @@ impl Windows {
                 true
             }
         });
+        drop(w);
+        if !found && class == SCREEN_CLASS {
+            // the mirror another launch started: our own scrcpy, in this
+            // session (see `adb::mirror_pid`), asked to end like a window
+            if let Some(pid) = adb::mirror_pid() {
+                found = crate::tools::spawn_reaped("kill", &["-TERM", &pid.to_string()]);
+            }
+        }
         found
     }
+    /// A scrcpy of ours still up — this process's, or a mirror another
+    /// launch started (it uses the same adb server).
     pub fn any_running(&self) -> bool {
         self.0
             .lock()
             .map(|mut w| w.iter_mut().any(|x| matches!(x.child.try_wait(), Ok(None))))
             .unwrap_or(false)
+            || adb::mirror_pid().is_some()
     }
 }
 
@@ -206,9 +230,11 @@ pub async fn apps_scrcpy(
     Ok(v)
 }
 
-/// Open an app: `here` (its own window, needs adb), `phone` (on the phone's
-/// screen, through C1), or `auto` (here when adb is connected, else phone).
-/// Answers where it went.
+/// Open an app: `here` (in the phone's screen window, needs adb), `phone`
+/// (on the phone's screen, through C1), or `auto` (here when adb is
+/// connected, else phone). `opts`: the Screen page's options, for a mirror
+/// opened for the app. Answers `{ where: here | phone, mirror: opened |
+/// focused | running | null }`.
 #[tauri::command]
 pub async fn app_open(
     link: State<'_, Link>,
@@ -216,27 +242,92 @@ pub async fn app_open(
     server: State<'_, adb::Server>,
     device: String,
     package: String,
-    name: String,
     r#where: String,
-) -> Result<String, String> {
+    opts: Option<ScreenOpts>,
+) -> Result<Json, String> {
     let bus = link.bus().await?;
     if r#where != "phone" {
         server.ensure().await;
     }
-    match open_app(bus, Some(&device), &package, &r#where).await {
-        Ok((place, child)) => {
-            if let Some(child) = child {
-                let title = if name.trim().is_empty() {
-                    package.clone()
-                } else {
-                    name
-                };
-                windows.push(apps::app_class(&package), title, Some(package), child);
+    let opts = opts.unwrap_or_default();
+    match open_app(bus, Some(&device), &package, &r#where, &opts).await {
+        Ok(o) => {
+            if let Some(child) = o.child {
+                windows.push(SCREEN_CLASS.into(), o.title, Some(package), child);
             }
-            Ok(place)
+            if let Some(serial) = o.serial {
+                grant_later(bus, &o.device, serial);
+            }
+            Ok(json!({ "where": o.place, "mirror": o.mirror }))
         }
         Err((_, m)) => Err(m),
     }
+}
+
+/// C9 on the way: with the link up, the phone's clipboard may come here —
+/// granted once, in the background (the window is already opening).
+fn grant_later(bus: &Bus, device: &str, serial: String) {
+    let bus = bus.clone();
+    let device = device.to_string();
+    tauri::async_runtime::spawn(async move {
+        clip::ensure_once(&bus, &device, &serial).await;
+    });
+}
+
+/// The phone's screen in its window: brought forward when it is up, else
+/// opened (C3, C3′, C11). With `app`, that app starts on the phone's screen
+/// — over adb into the mirror that is up, or by scrcpy as the mirror opens
+/// (`--start-app`). The phone is woken first; one that was asleep or locked
+/// keeps its own screen dark and stays awake while the window is open.
+/// Answers how: `focused` (the window came forward), `running` (a mirror is
+/// starting, or there is no Hyprland to focus it with) or `opened` (with
+/// the scrcpy it started).
+pub async fn show_mirror(
+    serial: &str,
+    title: &str,
+    opts: &ScreenOpts,
+    app: Option<&str>,
+) -> Result<(&'static str, Option<std::process::Child>), (String, String)> {
+    let mut o = opts.clone();
+    if app.is_some() && adb::wake(serial).await {
+        o.screen_off = true;
+        o.keep_active = true;
+    }
+    if let Some(win) = adb::find_window(SCREEN_CLASS).await {
+        if let Some(pkg) = app {
+            adb::start_app(serial, pkg).await?;
+        }
+        adb::focus(&win).await;
+        return Ok(("focused", None));
+    }
+    if adb::mirror_pid().is_some() {
+        if let Some(pkg) = app {
+            adb::start_app(serial, pkg).await?;
+        }
+        return Ok(("running", None));
+    }
+    let child =
+        adb::spawn(SCREEN_CLASS, &adb::mirror_args(serial, title, &o, app)).map_err(|e| {
+            (
+                "scrcpy-failed".to_string(),
+                format!("scrcpy didn’t start: {e}"),
+            )
+        })?;
+    Ok(("opened", Some(child)))
+}
+
+/// Where an app went.
+struct Opened {
+    /// `here` | `phone`
+    place: &'static str,
+    /// here: `opened` | `focused` | `running`
+    mirror: Option<&'static str>,
+    child: Option<std::process::Child>,
+    /// the mirror's title: the phone's name
+    title: String,
+    device: String,
+    /// here: the link's serial (for C9)
+    serial: Option<String>,
 }
 
 /// The shared heart of `app_open` and `--open-app`.
@@ -245,20 +336,12 @@ async fn open_app(
     device: Option<&str>,
     package: &str,
     place: &str,
-) -> Result<(String, Option<std::process::Child>), (String, String)> {
+    opts: &ScreenOpts,
+) -> Result<Opened, (String, String)> {
     if !apps::package_ok(package) {
         return Err(("unknown-app".into(), "That isn’t a package name.".into()));
     }
     let (id, name, reachable) = pick_device(bus, device).await?;
-    let cached = apps::read_cache(&apps::cache_base(), &id);
-    let title = cached
-        .as_ref()
-        .and_then(|(rows, _, _)| {
-            rows.iter()
-                .find(|r| r.package == package)
-                .map(|r| r.name.clone())
-        })
-        .unwrap_or_else(|| package.to_string());
     let here = match place {
         "here" => true,
         "phone" => false,
@@ -266,18 +349,15 @@ async fn open_app(
     };
     if here {
         let serial = adb::serial_for(&name).await?;
-        let dark = adb::wake(&serial).await;
-        let child = adb::spawn(
-            &apps::app_class(package),
-            &adb::app_args(&serial, package, &title, dark),
-        )
-        .map_err(|e| {
-            (
-                "scrcpy-failed".to_string(),
-                format!("scrcpy didn’t start: {e}"),
-            )
-        })?;
-        return Ok(("here".into(), Some(child)));
+        let (how, child) = show_mirror(&serial, &name, opts, Some(package)).await?;
+        return Ok(Opened {
+            place: "here",
+            mirror: Some(how),
+            child,
+            title: name,
+            device: id,
+            serial: Some(serial),
+        });
     }
     if !reachable {
         return Err(("away".into(), format!("{name} isn’t in reach.")));
@@ -297,7 +377,14 @@ async fn open_app(
     apps::trigger(bus, &id, package)
         .await
         .map_err(|e| ("away".to_string(), e))?;
-    Ok(("phone".into(), None))
+    Ok(Opened {
+        place: "phone",
+        mirror: None,
+        child: None,
+        title: name,
+        device: id,
+        serial: None,
+    })
 }
 
 #[tauri::command]
@@ -360,20 +447,26 @@ pub async fn tools_offer() -> bool {
     adb::offer_tools(&adb::tools())
 }
 
+/// Mirror the screen — or bring the mirror that is up forward. Answers how
+/// (`opened` | `focused` | `running`).
 #[tauri::command]
 pub async fn screen_start(
     link: State<'_, Link>,
     windows: State<'_, Windows>,
     device: String,
     opts: ScreenOpts,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let bus = link.bus().await?;
-    let (_, name, _) = pick_device(bus, Some(&device)).await.map_err(|(_, m)| m)?;
+    let (id, name, _) = pick_device(bus, Some(&device)).await.map_err(|(_, m)| m)?;
     let serial = adb::serial_for(&name).await.map_err(|(_, m)| m)?;
-    let child = adb::spawn(adb::SCREEN_CLASS, &adb::screen_args(&serial, &name, &opts))
-        .map_err(|e| format!("scrcpy didn’t start: {e}"))?;
-    windows.push(adb::SCREEN_CLASS.into(), name, None, child);
-    Ok(())
+    let (how, child) = show_mirror(&serial, &name, &opts, None)
+        .await
+        .map_err(|(_, m)| m)?;
+    if let Some(child) = child {
+        windows.push(SCREEN_CLASS.into(), name, None, child);
+    }
+    grant_later(bus, &id, serial);
+    Ok(how.into())
 }
 
 /// Stop a window this app opened (the screen, or one app by its class).
@@ -426,11 +519,19 @@ async fn run(args: &[String]) -> Json {
         Err(e) => return err("no-device", &e),
     };
     if has("--adb-status") {
-        let name = pick_device(&bus, device.as_deref())
-            .await
-            .map(|(_, n, _)| n)
+        let picked = pick_device(&bus, device.as_deref()).await.ok();
+        let name = picked
+            .as_ref()
+            .map(|(_, n, _)| n.clone())
             .unwrap_or_default();
-        return adb::status(&name).await;
+        let st = adb::status(&name).await;
+        // the link seen up: the phone's clipboard granted on the way (C9, once)
+        if let (Some((id, _, _)), Some(serial)) = (&picked, st["serial"].as_str()) {
+            if st["connected"] == true {
+                clip::ensure_once(&bus, id, serial).await;
+            }
+        }
+        return st;
     }
     if has("--apps") {
         let (id, name, reachable) = match pick_device(&bus, device.as_deref()).await {
@@ -438,7 +539,11 @@ async fn run(args: &[String]) -> Json {
             Err((c, m)) => return err(&c, &m),
         };
         let (source, rows, updated) = apps::sync(&bus, &id, &name, reachable).await;
-        let adb_ok = adb::serial_for(&name).await.is_ok();
+        let serial = adb::serial_for(&name).await.ok();
+        let adb_ok = serial.is_some();
+        if let Some(serial) = &serial {
+            clip::ensure_once(&bus, &id, serial).await;
+        }
         return json!({
             "ok": true,
             "device": id,
@@ -451,7 +556,7 @@ async fn run(args: &[String]) -> Json {
         });
     }
     if has("--screen") {
-        let (_, name, _) = match pick_device(&bus, device.as_deref()).await {
+        let (id, name, _) = match pick_device(&bus, device.as_deref()).await {
             Ok(d) => d,
             Err((c, m)) => return err(&c, &m),
         };
@@ -459,14 +564,13 @@ async fn run(args: &[String]) -> Json {
             Ok(s) => s,
             Err((c, m)) => return err(&c, &m),
         };
-        return match adb::spawn(
-            adb::SCREEN_CLASS,
-            &adb::screen_args(&serial, &name, &ScreenOpts::default()),
-        ) {
-            Ok(child) => {
-                json!({ "ok": true, "class": adb::SCREEN_CLASS, "title": name, "pid": child.id() })
+        return match show_mirror(&serial, &name, &ScreenOpts::default(), None).await {
+            Ok((how, child)) => {
+                let pid = child.map(|c| c.id());
+                clip::ensure_once(&bus, &id, &serial).await;
+                json!({ "ok": true, "class": SCREEN_CLASS, "title": name, "pid": pid, "mirror": how })
             }
-            Err(e) => err("scrcpy-failed", &format!("scrcpy didn’t start: {e}")),
+            Err((c, m)) => err(&c, &m),
         };
     }
     // --open-app
@@ -480,14 +584,32 @@ async fn run(args: &[String]) -> Json {
     } else {
         "auto"
     };
-    match open_app(&bus, device.as_deref(), &package, place).await {
-        Ok((where_, child)) => json!({
-            "ok": true,
-            "package": package,
-            "where": where_,
-            "class": child.as_ref().map(|_| apps::app_class(&package)),
-            "pid": child.map(|c| c.id()),
-        }),
+    match open_app(
+        &bus,
+        device.as_deref(),
+        &package,
+        place,
+        &ScreenOpts::default(),
+    )
+    .await
+    {
+        Ok(o) => {
+            let here = o.place == "here";
+            let pid = o.child.map(|c| c.id());
+            if let Some(serial) = &o.serial {
+                clip::ensure_once(&bus, &o.device, serial).await;
+            }
+            json!({
+                "ok": true,
+                "package": package,
+                "where": o.place,
+                // C3′: an app opened here is in the phone's screen window
+                "window": here.then_some("screen"),
+                "class": here.then_some(SCREEN_CLASS),
+                "mirror": o.mirror,
+                "pid": pid,
+            })
+        }
         Err((c, m)) => err(&c, &m),
     }
 }

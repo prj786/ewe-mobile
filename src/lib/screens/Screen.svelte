@@ -6,13 +6,16 @@
    * the banking apps that refuse while developer options is on — then walks
    * through the four steps once, and from then on is one button: Mirror.
    * The window is scrcpy's own (class ewe-mobile-screen, the phone's name
-   * as its title); Hyprland floats it at the phone's shape.
+   * as its title); Hyprland floats it at the phone's shape. The phone's apps
+   * open inside it (C3′). Once the link is up, the phone's clipboard is
+   * allowed to reach this computer (C9) — said in the link's last row.
    */
   import { onMount, untrack } from "svelte";
   import Icon from "../components/ui/Icon.svelte";
   import Toggle from "../components/ui/Toggle.svelte";
   import {
-    app, view, loadAdb, pairAdb, connectAdb, offerTools, startScreen, stopWindow, loadWindows
+    app, view, loadAdb, pairAdb, connectAdb, offerTools, startScreen, stopWindow, loadWindows,
+    loadScreenOpts, saveScreenOpts, loadClipboard
   } from "../state.svelte.js";
 
   const d = $derived(view.device);
@@ -37,22 +40,18 @@
   let starting = $state(false);
   let looking = $state(false);
 
-  // the mirror's options — honest ones, each a scrcpy flag
-  const OPTS = "ewe-mobile.screen";
-  let opts = $state({ screenOff: false, audio: true, stayAwake: false, quality: "balanced" });
-  try {
-    const saved = JSON.parse(localStorage.getItem(OPTS) || "null");
-    if (saved && typeof saved === "object") opts = { ...opts, ...saved };
-  } catch {
-    /* defaults */
-  }
+  // the mirror's options — honest ones, each a scrcpy flag (kept where the
+  // Apps page finds them too: a mirror opened for an app wears them)
+  let opts = $state(loadScreenOpts());
   $effect(() => {
-    const snapshot = JSON.stringify(opts);
-    try {
-      localStorage.setItem(OPTS, snapshot);
-    } catch {
-      /* a private window */
-    }
+    saveScreenOpts($state.snapshot(opts));
+  });
+
+  // the phone's clipboard here (C9): looked at — and allowed when missing —
+  // each time the link comes up while this page is open
+  const clip = $derived(app.clip.phoneToPc);
+  $effect(() => {
+    if (connected) untrack(() => loadClipboard());
   });
 
   async function look() {
@@ -142,9 +141,9 @@
                 <div class="ewe-row__title">{name}</div>
                 <div class="ewe-row__desc">
                   {#if mirroring}
-                    Mirroring in its own window. Your mouse and keyboard work in it; close it or stop it here.
+                    Mirroring in its own window. Your mouse and keyboard work in it, and the apps you open from Apps show up in it. Close it or stop it here.
                   {:else}
-                    Opens in its own window, at the phone’s shape. The lag is the Wi-Fi’s.
+                    Opens in its own window, at the phone’s shape. Apps you open from Apps show up in it too.
                   {/if}
                 </div>
               </div>
@@ -177,6 +176,16 @@
                 <div class="ewe-row__desc">What the phone plays comes out here, not on the phone.</div>
               </div>
               <div class="ewe-row__trail"><Toggle on={opts.audio} label="Sound on this computer" toggled={(v) => (opts.audio = v)} /></div>
+            </div>
+            <div class="ewe-row" class:is-dim={!opts.audio}>
+              <span class="ewe-row__lead"><Icon name="rocket" /></span>
+              <div class="ewe-row__text">
+                <div class="ewe-row__title">Quick response</div>
+                <div class="ewe-row__desc">
+                  {#if opts.quick}Less delay, for games and typing. On a busy Wi-Fi the sound may stutter.{:else}Off: the sound is held back a moment so it plays smoothly over Wi-Fi, and the picture waits for it. Switch on for games.{/if}
+                </div>
+              </div>
+              <div class="ewe-row__trail"><Toggle on={opts.quick} disabled={!opts.audio} label="Quick response" toggled={(v) => (opts.quick = v)} /></div>
             </div>
             <div class="ewe-row">
               <span class="ewe-row__lead"><Icon name="power" /></span>
@@ -271,6 +280,26 @@
             {/if}
           {/snippet}
           {@render stepRow(4, "Connected", connected, step === 4, connDesc, connTrail)}
+
+          {#if connected || clip.state === "granted"}
+            <div class="ewe-row ewe-row--tall">
+              <span class="ewe-row__lead"><Icon name="clipboard" /></span>
+              <div class="ewe-row__text">
+                <div class="ewe-row__title">The phone’s clipboard here</div>
+                <div class="ewe-row__desc">
+                  {#if clip.state === "granted"}Allowed over this link: copy on the phone, paste here. The phone may ask once, “Allow access to all device logs?” — tap Allow.
+                  {:else if clip.state === "no-app"}Needs ewe Mobile for Android on the phone.
+                  {:else if clip.state === "missing" || clip.state === "error"}{clip.error || "The phone didn’t take it."}
+                  {:else}Allowing it over this link…{/if}
+                </div>
+              </div>
+              <div class="ewe-row__trail">
+                {#if app.clip.busy}<span class="ewe-spinner ewe-spinner--sm ewe-spinner--neutral"></span>
+                {:else if clip.state === "granted"}<span class="ewe-badge ewe-badge--success"><span class="ewe-badge__label">Allowed</span></span>
+                {:else if connected && (clip.state === "missing" || clip.state === "error")}<button type="button" class="ewe-btn ewe-btn--secondary ewe-btn--sm" onclick={() => loadClipboard(true)}>Try again</button>{/if}
+              </div>
+            </div>
+          {/if}
         </div>
         {#if adb?.error}
           <div class="ewe-alert ewe-alert--warning" role="status">
