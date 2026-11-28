@@ -84,13 +84,10 @@ pub fn parse_overlay(text: &str) -> bool {
 // ── the phone's side, over adb ──────────────────────────────────────────────
 
 /// Our app ids installed on the phone, each with whether it may read the
-/// clipboard from the background already.
+/// clipboard from the background already. A dropped link is an error, never
+/// "no app" (adb's `error: device offline` prints nothing on stdout).
 pub async fn phone_state(serial: &str) -> Result<Vec<(String, bool)>, String> {
-    let list = adb::adb(
-        &["-s", serial, "shell", "pm", "list", "packages", APP_IDS[0]],
-        adb::QUICK,
-    )
-    .await?;
+    let list = adb::shell(serial, &["pm", "list", "packages", APP_IDS[0]], adb::QUICK).await?;
     let mut out = Vec::new();
     for id in parse_installed(&list.stdout) {
         out.push((id.to_string(), granted(serial, id).await?));
@@ -99,85 +96,93 @@ pub async fn phone_state(serial: &str) -> Result<Vec<(String, bool)>, String> {
 }
 
 async fn granted(serial: &str, id: &str) -> Result<bool, String> {
-    let perms = adb::adb(
-        &["-s", serial, "shell", "dumpsys", "package", id],
-        adb::QUICK,
-    )
-    .await?;
+    let perms = adb::shell(serial, &["dumpsys", "package", id], adb::QUICK).await?;
     if !parse_read_logs(&perms.stdout) {
         return Ok(false);
     }
-    let ops = adb::adb(
-        &["-s", serial, "shell", "appops", "get", id, OVERLAY],
-        adb::QUICK,
-    )
-    .await?;
+    let ops = adb::shell(serial, &["appops", "get", id, OVERLAY], adb::QUICK).await?;
     Ok(parse_overlay(&ops.stdout))
 }
 
-/// The two grants. Their output is not trusted to say whether they worked:
-/// the caller reads the state again.
+/// The two grants. What the phone answers is not trusted to say whether they
+/// worked (the caller reads the state again); only a dropped link fails here.
 async fn grant(serial: &str, id: &str) -> Result<(), String> {
-    adb::adb(
-        &["-s", serial, "shell", "pm", "grant", id, READ_LOGS],
-        adb::QUICK,
-    )
-    .await?;
-    adb::adb(
-        &["-s", serial, "shell", "appops", "set", id, OVERLAY, "allow"],
-        adb::QUICK,
-    )
-    .await?;
+    adb::shell(serial, &["pm", "grant", id, READ_LOGS], adb::QUICK).await?;
+    adb::shell(serial, &["appops", "set", id, OVERLAY, "allow"], adb::QUICK).await?;
     Ok(())
 }
 
 // ── what was found, kept ────────────────────────────────────────────────────
 
+/// How much time a look over the link may take before the page or a verb
+/// stops waiting for it: a verb's JSON line must not be held up.
+pub const BUDGET: std::time::Duration = std::time::Duration::from_secs(4);
+/// How long a finding stands before a verb asks the phone again: "granted"
+/// a day (a reinstalled app loses the permission), "no app" or "missing"
+/// ten minutes (a phone with the stock app pays no round trips each verb).
+const GRANTED_FOR_MS: u64 = 24 * 3600 * 1000;
+const NOT_THERE_FOR_MS: u64 = 10 * 60 * 1000;
+
 /// `$XDG_CACHE_HOME/ewe-mobile/<device>/clipboard.json`: what the last look
-/// over the link found, so the page can say "on" while the link is down and
-/// a verb does not ask the phone again each time. Pruned with the device's
-/// cache when it is unpaired.
+/// over the link found — `{ v: 2, state: granted | missing | no-app, app,
+/// at }` — so the page can say "on" while the link is down and a verb does
+/// not ask the phone again each time. Pruned with the device's cache when
+/// it is unpaired. A dropped link is never written down.
 fn memo_path(dev_id: &str) -> Option<PathBuf> {
     apps::device_dir(&apps::cache_base(), dev_id).map(|d| d.join("clipboard.json"))
 }
 
 fn memo_read(dev_id: &str) -> Option<Json> {
     let v: Json = serde_json::from_str(&std::fs::read_to_string(memo_path(dev_id)?).ok()?).ok()?;
-    (v["v"] == 1).then_some(v)
+    (v["v"] == 2).then_some(v)
 }
 
-fn memo_write(dev_id: &str, app: &str, granted: bool) {
+fn memo_write(dev_id: &str, state: &str, app: &str) {
     let Some(p) = memo_path(dev_id) else { return };
     if let Some(dir) = p.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let doc = json!({ "v": 1, "app": app, "granted": granted, "at": apps::now_ms() });
+    let doc = json!({ "v": 2, "state": state, "app": app, "at": apps::now_ms() });
     let tmp = p.with_extension(format!("tmp{}", std::process::id()));
     if std::fs::write(&tmp, doc.to_string()).is_ok() {
         let _ = std::fs::rename(&tmp, &p);
     }
 }
 
+/// Does this finding still stand at `now`, so a verb need not ask again?
+pub fn memo_current(m: &Json, now: u64) -> bool {
+    let age = now.saturating_sub(m["at"].as_u64().unwrap_or(0));
+    match m["state"].as_str() {
+        Some("granted") => age < GRANTED_FOR_MS,
+        Some("missing" | "no-app") => age < NOT_THERE_FOR_MS,
+        _ => false,
+    }
+}
+
 // ── phone → here, as a whole ────────────────────────────────────────────────
+
+fn failed(e: String) -> Json {
+    json!({ "state": "error", "app": "", "fresh": false, "error": e })
+}
 
 /// Look over the link, grant what is missing (always, with `force`), look
 /// again, and tell the app when something was granted just now. The answer
 /// is the page's `phoneToPc`:
 /// `{ state: granted | missing | no-app | error, app, fresh, error }`.
 pub async fn ensure(bus: Option<&Bus>, dev_id: &str, serial: &str, force: bool) -> Json {
-    let fail = |e: String| json!({ "state": "error", "app": "", "fresh": false, "error": e });
     let before = match phone_state(serial).await {
         Ok(s) => s,
-        Err(e) => return fail(e),
+        Err(e) => return failed(e),
     };
     if before.is_empty() {
+        memo_write(dev_id, "no-app", "");
         return json!({ "state": "no-app", "app": "", "fresh": false, "error": "" });
     }
     let mut fresh = false;
     for (id, ok) in &before {
         if force || !ok {
             if let Err(e) = grant(serial, id).await {
-                return fail(e);
+                return failed(e);
             }
             fresh = true;
         }
@@ -185,7 +190,7 @@ pub async fn ensure(bus: Option<&Bus>, dev_id: &str, serial: &str, force: bool) 
     let after = if fresh {
         match phone_state(serial).await {
             Ok(s) => s,
-            Err(e) => return fail(e),
+            Err(e) => return failed(e),
         }
     } else {
         before
@@ -196,7 +201,7 @@ pub async fn ensure(bus: Option<&Bus>, dev_id: &str, serial: &str, force: bool) 
         .or_else(|| after.first())
         .cloned()
         .unwrap_or_default();
-    memo_write(dev_id, &app, ok);
+    memo_write(dev_id, if ok { "granted" } else { "missing" }, &app);
     if fresh && ok {
         // the app starts its watcher only when told (or when it comes to the
         // front); a phone out of KDE Connect's reach hears it next time
@@ -212,18 +217,26 @@ pub async fn ensure(bus: Option<&Bus>, dev_id: &str, serial: &str, force: bool) 
     })
 }
 
-/// What a verb does once it has the link up (`--screen`, `--open-app`): the
-/// grant, unless the phone already has it by the last look. Best effort and
-/// bounded — the window is already opening.
+/// `ensure`, within `BUDGET`: a look that takes longer is an error the page
+/// can offer to try again.
+pub async fn ensure_within(bus: Option<&Bus>, dev_id: &str, serial: &str, force: bool) -> Json {
+    match tokio::time::timeout(BUDGET, ensure(bus, dev_id, serial, force)).await {
+        Ok(v) => v,
+        Err(_) => {
+            failed("The phone took too long to answer over the debugging link. Try again.".into())
+        }
+    }
+}
+
+/// What a verb does once it has the link up (`--apps`, `--screen`,
+/// `--open-app`; never a status probe): the grant, unless the last look
+/// still stands (`memo_current`). Bounded by `BUDGET` — the JSON line is
+/// waiting.
 pub async fn ensure_once(bus: &Bus, dev_id: &str, serial: &str) {
-    if memo_read(dev_id).is_some_and(|m| m["granted"] == true) {
+    if memo_read(dev_id).is_some_and(|m| memo_current(&m, apps::now_ms())) {
         return;
     }
-    let _ = tokio::time::timeout(
-        std::time::Duration::from_secs(20),
-        ensure(Some(bus), dev_id, serial, false),
-    )
-    .await;
+    let _ = ensure_within(Some(bus), dev_id, serial, false).await;
 }
 
 // ── here → phone: the plugin's auto-share ───────────────────────────────────
@@ -355,14 +368,7 @@ pub async fn pc_to_phone(bus: &Bus, dev_id: &str) -> Json {
 /// `/kdeconnect/<device>/kdeconnect_clipboard` — the daemon re-reads it.
 pub async fn set_autoshare(bus: &Bus, dev_id: &str, on: bool) -> Result<(), String> {
     let path = config_path(&config_home(), dev_id)?;
-    let old = std::fs::read_to_string(&path).unwrap_or_default();
-    let new = with_autoshare(&old, on);
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-    std::fs::write(&tmp, new).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+    write_autoshare(&path, on)?;
     bus.conn()
         .emit_signal(
             None::<&str>,
@@ -373,6 +379,37 @@ pub async fn set_autoshare(bus: &Bus, dev_id: &str, on: bool) -> Result<(), Stri
         )
         .await
         .map_err(|e| e.to_string())
+}
+
+/// The file with `autoShare` set: a missing file is an empty one, any other
+/// read error leaves it alone (never written over what could not be read).
+/// Whole or nothing — a temp file beside it, its mode kept, then a rename.
+pub fn write_autoshare(path: &Path, on: bool) -> Result<(), String> {
+    let (old, mode) = match std::fs::read_to_string(path) {
+        Ok(t) => (t, std::fs::metadata(path).ok().map(|m| m.permissions())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (String::new(), None),
+        Err(e) => {
+            return Err(format!(
+                "Couldn’t read KDE Connect’s clipboard settings: {e}"
+            ))
+        }
+    };
+    let dir = path.parent().ok_or("no folder for the settings")?;
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let tmp = dir.join(format!(".config.ewe-mobile.{}", std::process::id()));
+    let written = std::fs::write(&tmp, with_autoshare(&old, on))
+        .and_then(|_| match mode {
+            Some(m) => std::fs::set_permissions(&tmp, m),
+            None => Ok(()),
+        })
+        .and_then(|_| std::fs::rename(&tmp, path));
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!(
+            "Couldn’t write KDE Connect’s clipboard settings: {e}"
+        ));
+    }
+    Ok(())
 }
 
 // ── the window's commands ───────────────────────────────────────────────────
@@ -401,11 +438,11 @@ async fn state(
         .unwrap_or_default();
     let here = pc_to_phone(bus, device).await;
     let phone = match link_up(server, &name).await {
-        Some(serial) => ensure(Some(bus), device, &serial, force).await,
+        Some(serial) => ensure_within(Some(bus), device, &serial, force).await,
         None => {
-            // the link is down: what the last look found, if any
+            // the link is down: what the last look found, if it was granted
             let m = memo_read(device);
-            let granted = m.as_ref().is_some_and(|m| m["granted"] == true);
+            let granted = m.as_ref().is_some_and(|m| m["state"] == "granted");
             json!({
                 "state": if granted { "granted" } else { "no-link" },
                 "app": m.as_ref().and_then(|m| m["app"].as_str()).unwrap_or(""),
@@ -609,7 +646,7 @@ mod tests {
             assert_eq!(first["fresh"], true);
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
             assert_eq!(read_log().matches("ewe:clipboard\n").count(), 1);
-            assert_eq!(memo_read("abc123").unwrap()["granted"], true);
+            assert_eq!(memo_read("abc123").unwrap()["state"], "granted");
             let again = ensure(Some(&bus), "abc123", serial, false).await;
             assert_eq!(again["state"], "granted");
             assert_eq!(again["fresh"], false, "granted already: nothing done");
@@ -634,9 +671,115 @@ mod tests {
             assert_eq!(before, after);
             let all = std::fs::read_to_string(&adb_log).unwrap_or_default();
             assert!(!all.contains("force-stop"), "never am force-stop: {all}");
+
+            // the link dropped: an error to try again, never "no app", and
+            // nothing written down
+            std::env::set_var("FAKE_ADB_DROP", "1");
+            let dropped = ensure_within(Some(&bus), "abc123", serial, false).await;
+            std::env::remove_var("FAKE_ADB_DROP");
+            assert_eq!(dropped["state"], "error", "{dropped}");
+            assert_eq!(dropped["error"], adb::LINK_LOST);
+            assert_eq!(memo_read("abc123").unwrap()["state"], "granted");
+
+            // a phone with no ewe Mobile for Android: said, and kept ten
+            // minutes, so a verb pays no round trips meanwhile
+            std::env::set_var("FAKE_ADB_NO_EWE", "1");
+            let none = ensure_within(Some(&bus), "abc123", serial, false).await;
+            std::env::remove_var("FAKE_ADB_NO_EWE");
+            assert_eq!(none["state"], "no-app", "{none}");
+            assert_eq!(memo_read("abc123").unwrap()["state"], "no-app");
+            let before = std::fs::read_to_string(&adb_log)
+                .unwrap_or_default()
+                .lines()
+                .count();
+            ensure_once(&bus, "abc123", serial).await;
+            let after = std::fs::read_to_string(&adb_log)
+                .unwrap_or_default()
+                .lines()
+                .count();
+            assert_eq!(before, after, "no-app on record: the phone not asked again");
+
+            // a phone that answers slowly costs a verb BUDGET at most
+            if let Some(p) = memo_path("abc123") {
+                let _ = std::fs::remove_file(p);
+            }
+            std::env::set_var("FAKE_ADB_SLOW_DUMPSYS", "8");
+            let t = std::time::Instant::now();
+            ensure_once(&bus, "abc123", serial).await;
+            std::env::remove_var("FAKE_ADB_SLOW_DUMPSYS");
+            assert!(
+                t.elapsed() < BUDGET + std::time::Duration::from_secs(1),
+                "{:?}",
+                t.elapsed()
+            );
+            assert!(
+                memo_read("abc123").is_none(),
+                "a look that ran out is not written down"
+            );
         });
         let _ = daemon.kill();
         let _ = daemon.wait();
+    }
+
+    #[test]
+    fn a_finding_stands_for_a_while() {
+        let now = 10 * 24 * 3600 * 1000;
+        let at =
+            |state: &str, ago: u64| json!({ "v": 2, "state": state, "app": "", "at": now - ago });
+        let min = 60 * 1000;
+        assert!(memo_current(&at("granted", 23 * 60 * min), now));
+        assert!(
+            !memo_current(&at("granted", 25 * 60 * min), now),
+            "a day on: asked again (a reinstalled app lost it)"
+        );
+        assert!(memo_current(&at("no-app", 9 * min), now));
+        assert!(!memo_current(&at("no-app", 11 * min), now));
+        assert!(memo_current(&at("missing", 9 * min), now));
+        assert!(!memo_current(&at("missing", 11 * min), now));
+        assert!(
+            !memo_current(&at("error", 0), now),
+            "a dropped link stands for nothing"
+        );
+        assert!(!memo_current(&json!({}), now));
+    }
+
+    #[test]
+    fn the_settings_file_is_written_whole_and_kept_when_unreadable() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("ewe-mobile-clip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("kdeconnect_clipboard/config");
+        // none yet: made
+        write_autoshare(&file, false).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "[General]\nautoShare=false\n"
+        );
+        // its mode is kept, its other keys too
+        std::fs::write(&file, "[General]\nsendPassword=false\n").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        write_autoshare(&file, true).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "[General]\nsendPassword=false\nautoShare=true\n"
+        );
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        // unreadable (a folder where the file should be): an error, nothing written over
+        let odd = dir.join("odd/config");
+        std::fs::create_dir_all(&odd).unwrap();
+        assert!(write_autoshare(&odd, false).is_err());
+        assert!(odd.is_dir());
+        // no temp file left behind
+        let left: Vec<_> = std::fs::read_dir(file.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(left, vec![std::ffi::OsString::from("config")]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -105,6 +105,31 @@ pub async fn adb(args: &[&str], limit: Duration) -> Result<Out, String> {
     }
 }
 
+pub const LINK_LOST: &str = "The debugging link dropped. Try again.";
+
+/// Did adb itself fail — the phone offline, unauthorized, not found, the
+/// connection closed — rather than the command run on the phone? adb says
+/// so on stderr in lower case (`error: device offline`); a phone's own
+/// commands write `Error:` or an exception.
+pub fn link_lost(out: &Out) -> bool {
+    out.stderr
+        .lines()
+        .map(str::trim)
+        .any(|l| l.starts_with("error:") || l.starts_with("adb: error"))
+}
+
+/// `adb -s <serial> shell <words>` — an error when the link is gone, never
+/// the empty answer of a phone that wasn't there.
+pub async fn shell(serial: &str, words: &[&str], limit: Duration) -> Result<Out, String> {
+    let mut args = vec!["-s", serial, "shell"];
+    args.extend_from_slice(words);
+    let out = adb(&args, limit).await?;
+    if link_lost(&out) {
+        return Err(LINK_LOST.into());
+    }
+    Ok(out)
+}
+
 // ── what adb says, parsed ───────────────────────────────────────────────────
 
 /// A phone found by mDNS: `_adb-tls-connect` (ready to connect once paired)
@@ -634,42 +659,34 @@ pub fn parse_am_start(text: &str) -> bool {
 /// before it gets anywhere near the phone's shell.
 pub async fn start_app(serial: &str, package: &str) -> Result<(), (String, String)> {
     let lost = |e: String| {
-        (
-            "adb-not-connected".to_string(),
-            format!("The phone didn’t answer over the debugging link: {e}"),
-        )
+        let words = if e == LINK_LOST {
+            e
+        } else {
+            format!("The phone didn’t answer over the debugging link: {e}")
+        };
+        ("adb-not-connected".to_string(), words)
     };
     if !crate::apps::package_ok(package) {
         return Err(("unknown-app".into(), "That isn’t a package name.".into()));
     }
-    let mut ask = vec![
-        "-s",
-        serial,
-        "shell",
-        "cmd",
-        "package",
-        "resolve-activity",
-        "--brief",
-    ];
+    let mut ask = vec!["cmd", "package", "resolve-activity", "--brief"];
     ask.extend(LAUNCHER);
     ask.push(package);
-    let resolved = adb(&ask, QUICK).await.map_err(lost)?;
+    let resolved = shell(serial, &ask, QUICK).await.map_err(lost)?;
     if let Some(component) = parse_resolved(&resolved.stdout, package) {
-        let mut start = vec!["-s", serial, "shell", "am", "start"];
+        let mut start = vec!["am", "start"];
         start.extend(LAUNCHER);
         start.extend(["-n", component.as_str()]);
-        let out = adb(&start, QUICK).await.map_err(lost)?;
+        let out = shell(serial, &start, QUICK).await.map_err(lost)?;
         if parse_am_start(&format!("{}\n{}", out.stdout, out.stderr)) {
             return Ok(());
         }
     }
     // no launcher activity it would name (or `am` refused): monkey finds it
     // the way the phone's launcher would, or says there is none
-    let out = adb(
+    let out = shell(
+        serial,
         &[
-            "-s",
-            serial,
-            "shell",
             "monkey",
             "-p",
             package,
@@ -694,11 +711,14 @@ pub async fn start_app(serial: &str, package: &str) -> Result<(), (String, Strin
 
 // ── the mirror's window ─────────────────────────────────────────────────────
 
-/// A Hyprland window: its address and the name of its workspace.
+/// A Hyprland window: its address, the name of its workspace, its title
+/// and the process that drew it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Client {
     pub address: String,
     pub workspace: String,
+    pub title: String,
+    pub pid: Option<u32>,
 }
 
 /// `0x` and hex — the only thing of a window that goes into a dispatch.
@@ -709,18 +729,59 @@ fn address_ok(a: &str) -> bool {
         && a[2..].bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// `hyprctl -j clients` → the window of this class focused most recently.
-pub fn parse_clients(text: &str, class: &str) -> Option<Client> {
-    let list: Json = serde_json::from_str(text).ok()?;
-    list.as_array()?
+/// `hyprctl -j clients` → the windows of this class, the one focused most
+/// recently first. A window whose address isn't hex is no window of ours.
+pub fn parse_clients(text: &str, class: &str) -> Vec<Client> {
+    let Ok(Json::Array(list)) = serde_json::from_str::<Json>(text) else {
+        return Vec::new();
+    };
+    let mut hits: Vec<&Json> = list
         .iter()
         .filter(|c| c["class"] == class || c["initialClass"] == class)
         .filter(|c| c["address"].as_str().is_some_and(address_ok))
-        .min_by_key(|c| c["focusHistoryID"].as_i64().unwrap_or(i64::MAX))
+        .collect();
+    hits.sort_by_key(|c| c["focusHistoryID"].as_i64().unwrap_or(i64::MAX));
+    hits.into_iter()
         .map(|c| Client {
             address: c["address"].as_str().unwrap_or("").to_string(),
             workspace: c["workspace"]["name"].as_str().unwrap_or("").to_string(),
+            title: c["title"].as_str().unwrap_or("").to_string(),
+            pid: c["pid"]
+                .as_u64()
+                .and_then(|p| u32::try_from(p).ok())
+                .filter(|p| *p > 0),
         })
+        .collect()
+}
+
+/// The phone a scrcpy was started for: its `--serial=` (or `--serial X`,
+/// `-s X`) argument, from a `/proc/<pid>/cmdline`.
+pub fn serial_in(cmdline: &[u8]) -> Option<String> {
+    let args: Vec<&[u8]> = cmdline.split(|b| *b == 0).collect();
+    for (i, a) in args.iter().enumerate() {
+        if let Some(s) = a.strip_prefix(b"--serial=") {
+            return Some(String::from_utf8_lossy(s).into_owned());
+        }
+        if (*a == b"--serial" || *a == b"-s") && i + 1 < args.len() {
+            return Some(String::from_utf8_lossy(args[i + 1]).into_owned());
+        }
+    }
+    None
+}
+
+fn cmdline_of(pid: u32) -> Option<Vec<u8>> {
+    std::fs::read(format!("/proc/{pid}/cmdline")).ok()
+}
+
+/// Is this window THIS phone's mirror? By the `--serial=` of the process
+/// that drew it (Hyprland names the pid); a window whose process can't be
+/// read goes by its title, which is the phone's name. With two phones,
+/// opening an app of one must never bring the other's window forward.
+pub fn window_is(c: &Client, serial: &str, phone_name: &str, cmdline: Option<&[u8]>) -> bool {
+    match cmdline.and_then(serial_in) {
+        Some(s) => s == serial,
+        None => c.title == title_ok(phone_name),
+    }
 }
 
 /// Ask Hyprland (only inside a Hyprland session, three seconds at most).
@@ -741,9 +802,15 @@ async fn hyprctl(args: &[&str]) -> Option<String> {
     }
 }
 
-/// The window of this class on the screen, if Hyprland shows one.
-pub async fn find_window(class: &str) -> Option<Client> {
-    parse_clients(&hyprctl(&["-j", "clients"]).await?, class)
+/// This phone's mirror window, if Hyprland shows one (the one focused most
+/// recently, should there be two).
+pub async fn find_window(serial: &str, phone_name: &str) -> Option<Client> {
+    parse_clients(&hyprctl(&["-j", "clients"]).await?, SCREEN_CLASS)
+        .into_iter()
+        .find(|c| {
+            let cmd = c.pid.and_then(cmdline_of);
+            window_is(c, serial, phone_name, cmd.as_deref())
+        })
 }
 
 /// The dispatch that focuses a window — Lua, as ewe's Hyprland config
@@ -802,26 +869,40 @@ pub fn is_mirror_process(environ: &[u8], cmdline: &[u8], runtime_dir: Option<&[u
         .any(|a| base(a) == b"scrcpy")
 }
 
-/// The mirror's scrcpy, if one runs in this session — whoever started it
-/// (this window, a launcher entry, the dock). What makes "is the mirror
-/// open?" true before its window is up, and outside Hyprland.
-pub fn mirror_pid() -> Option<u32> {
+/// Every mirror's scrcpy running in this session — whoever started it
+/// (this window, a launcher entry, the dock) — with the phone it shows (its
+/// `--serial=`). What makes "is the mirror open?" true before its window is
+/// up, and outside Hyprland.
+pub fn mirror_procs() -> Vec<(u32, Option<String>)> {
     let rt = std::env::var_os("XDG_RUNTIME_DIR").map(|v| v.as_encoded_bytes().to_vec());
     let me = std::process::id();
-    std::fs::read_dir("/proc").ok()?.flatten().find_map(|e| {
-        let pid: u32 = e.file_name().to_str()?.parse().ok()?;
-        if pid == me {
-            return None;
-        }
-        let dir = e.path();
-        let cmdline = std::fs::read(dir.join("cmdline")).ok()?;
-        // cheap first: only processes whose argv names scrcpy
-        if !cmdline.windows(6).any(|w| w == b"scrcpy") {
-            return None;
-        }
-        let environ = std::fs::read(dir.join("environ")).ok()?;
-        is_mirror_process(&environ, &cmdline, rt.as_deref()).then_some(pid)
-    })
+    let Ok(rd) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    rd.flatten()
+        .filter_map(|e| {
+            let pid: u32 = e.file_name().to_str()?.parse().ok()?;
+            if pid == me {
+                return None;
+            }
+            let dir = e.path();
+            let cmdline = std::fs::read(dir.join("cmdline")).ok()?;
+            // cheap first: only processes whose argv names scrcpy
+            if !cmdline.windows(6).any(|w| w == b"scrcpy") {
+                return None;
+            }
+            let environ = std::fs::read(dir.join("environ")).ok()?;
+            is_mirror_process(&environ, &cmdline, rt.as_deref()).then(|| (pid, serial_in(&cmdline)))
+        })
+        .collect()
+}
+
+/// THIS phone's mirror scrcpy, if one runs in this session.
+pub fn mirror_pid(serial: &str) -> Option<u32> {
+    mirror_procs()
+        .into_iter()
+        .find(|(_, s)| s.as_deref() == Some(serial))
+        .map(|(pid, _)| pid)
 }
 
 /// What the phone's screen is doing, from one `adb shell` (the line below
@@ -1212,6 +1293,34 @@ mod tests {
     }
 
     #[test]
+    fn a_dropped_link_is_not_an_answer() {
+        let out = |stdout: &str, stderr: &str| Out {
+            stdout: stdout.into(),
+            stderr: stderr.into(),
+        };
+        assert!(link_lost(&out("", "error: device offline\n")));
+        assert!(link_lost(&out(
+            "",
+            "error: device 'adb-X._adb-tls-connect._tcp' not found\n"
+        )));
+        assert!(link_lost(&out(
+            "",
+            "error: device unauthorized.\nThis adb server's $ADB_VENDOR_KEYS is not set\n"
+        )));
+        assert!(link_lost(&out("", "error: closed\n")));
+        // what a phone's own command says is its answer, not a lost link
+        assert!(!link_lost(&out(
+            "",
+            "Exception occurred while executing 'grant':\njava.lang.SecurityException: …\n"
+        )));
+        assert!(!link_lost(&out("Error: Activity not started\n", "")));
+        assert!(!link_lost(&out(
+            "package:io.github.prj786.ewemobile.debug\n",
+            ""
+        )));
+    }
+
+    #[test]
     fn the_launcher_activity() {
         let out = "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false\n\
                    com.google.android.calculator/com.android.calculator2.Calculator\n";
@@ -1247,21 +1356,44 @@ mod tests {
     fn the_mirrors_window() {
         let clients = r#"[
           {"address":"0x55aa01","class":"kitty","workspace":{"id":3,"name":"3"},"focusHistoryID":0},
-          {"address":"0x55aa02","class":"ewe-mobile-screen","workspace":{"id":5,"name":"5"},"focusHistoryID":4},
-          {"address":"0x55aa03","class":"ewe-mobile-screen","workspace":{"id":-99,"name":"special:minimized"},"focusHistoryID":2},
+          {"address":"0x55aa02","class":"ewe-mobile-screen","title":"Pixel 9","pid":4242,"workspace":{"id":5,"name":"5"},"focusHistoryID":4},
+          {"address":"0x55aa03","class":"ewe-mobile-screen","title":"Other phone","workspace":{"id":-99,"name":"special:minimized"},"focusHistoryID":2},
           {"address":"evil\" })","class":"ewe-mobile-screen","workspace":{"name":"1"},"focusHistoryID":1}
         ]"#;
+        let found = parse_clients(clients, SCREEN_CLASS);
         assert_eq!(
-            parse_clients(clients, SCREEN_CLASS),
-            Some(Client {
-                address: "0x55aa03".into(),
-                workspace: "special:minimized".into()
-            }),
-            "the one focused last, and never an address that isn't hex"
+            found.iter().map(|c| c.address.as_str()).collect::<Vec<_>>(),
+            ["0x55aa03", "0x55aa02"],
+            "the one focused last first, and never an address that isn't hex"
         );
-        assert_eq!(parse_clients(clients, "ewe-mobile-app-x"), None);
-        assert_eq!(parse_clients("not json", SCREEN_CLASS), None);
-        assert_eq!(parse_clients("[]", SCREEN_CLASS), None);
+        assert_eq!(found[0].workspace, "special:minimized");
+        assert_eq!(
+            (found[1].pid, found[1].title.as_str()),
+            (Some(4242), "Pixel 9")
+        );
+        assert!(parse_clients(clients, "ewe-mobile-app-x").is_empty());
+        assert!(parse_clients("not json", SCREEN_CLASS).is_empty());
+        assert!(parse_clients("[]", SCREEN_CLASS).is_empty());
+        // which phone a window shows: its process's --serial= first …
+        let a = b"/usr/bin/scrcpy\0--serial=adb-A._adb-tls-connect._tcp\0--window-title=Pixel 9\0";
+        let b = b"/usr/bin/scrcpy\0--serial=adb-B._adb-tls-connect._tcp\0--window-title=Pixel 9\0";
+        let serial_a = "adb-A._adb-tls-connect._tcp";
+        assert!(window_is(&found[1], serial_a, "Pixel 9", Some(a)));
+        assert!(
+            !window_is(&found[1], serial_a, "Pixel 9", Some(b)),
+            "the same name, another phone: not this one's mirror"
+        );
+        // … its title (the phone's name) when the process can't be read
+        assert!(window_is(&found[1], serial_a, "Pixel 9", None));
+        assert!(!window_is(&found[0], serial_a, "Pixel 9", None));
+        assert!(window_is(&found[1], serial_a, "Pixel 9", Some(b"bash\0")));
+        assert_eq!(serial_in(a).as_deref(), Some(serial_a));
+        assert_eq!(
+            serial_in(b"scrcpy\0-s\0emulator-5554\0").as_deref(),
+            Some("emulator-5554")
+        );
+        assert_eq!(serial_in(b"scrcpy\0--serial\0x\0").as_deref(), Some("x"));
+        assert_eq!(serial_in(b"scrcpy\0--no-audio\0"), None);
         assert_eq!(
             focus_dispatch("0x55aa02").as_deref(),
             Some("hl.dsp.focus({ window = \"address:0x55aa02\" })")

@@ -2,7 +2,8 @@
 # A stand-in hyprctl for tests (never the session's own Hyprland): the
 # windows are the JSON in FAKE_HYPR_CLIENTS (none without it), the active
 # workspace is 4, and every dispatch is recorded in FAKE_HYPR_LOG and
-# answered "ok" when it names a window that is there.
+# answered "ok" when it names a window that is there (FAKE_HYPR_REFUSE=1:
+# never — Hyprland said no).
 case "$*" in
   "-j clients") cat "${FAKE_HYPR_CLIENTS:-/dev/null}" 2>/dev/null || echo "[]" ;;
   "-j activeworkspace") echo '{"id":4,"name":"4"}' ;;
@@ -10,7 +11,7 @@ case "$*" in
     shift
     echo "dispatch $*" >> "${FAKE_HYPR_LOG:-/dev/null}"
     addr="$(printf '%s' "$*" | sed -n 's/.*address:\(0x[0-9a-f]*\).*/\1/p')"
-    if [ -n "$addr" ] && grep -q "\"$addr\"" "${FAKE_HYPR_CLIENTS:-/dev/null}" 2>/dev/null; then echo ok
+    if [ -z "${FAKE_HYPR_REFUSE:-}" ] && [ -n "$addr" ] && grep -q "\"$addr\"" "${FAKE_HYPR_CLIENTS:-/dev/null}" 2>/dev/null; then echo ok
     else echo "warning: =[C]:-1: hl.focus: window not found"; fi ;;
   *) echo "fake hyprctl: $*" >&2 ;;
 esac

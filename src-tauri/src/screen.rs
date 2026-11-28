@@ -22,12 +22,13 @@ use crate::bus::Bus;
 use crate::clip;
 use crate::kdc::{self, Link};
 
-/// A scrcpy window this process started: the mirrored screen (`package`:
-/// the app it was opened for, if one).
+/// A scrcpy window this process started: a phone's mirrored screen
+/// (`serial`: which phone; `package`: the app it was opened for, if one).
 struct Win {
     class: String,
     title: String,
     package: Option<String>,
+    serial: Option<String>,
     child: std::process::Child,
 }
 
@@ -42,14 +43,15 @@ impl Windows {
         class: String,
         title: String,
         package: Option<String>,
+        serial: Option<String>,
         child: std::process::Child,
     ) {
         if let Ok(mut w) = self.0.lock() {
-            // the same app opened again: the old window is no longer listed,
+            // the same phone's mirror again: the old one is no longer listed,
             // but its process is still ours to reap (else it stays a zombie)
             let (gone, keep): (Vec<Win>, Vec<Win>) = std::mem::take(&mut *w)
                 .into_iter()
-                .partition(|x| x.class == class);
+                .partition(|x| x.class == class && x.serial == serial);
             *w = keep;
             for mut old in gone {
                 std::thread::spawn(move || {
@@ -60,6 +62,7 @@ impl Windows {
                 class,
                 title,
                 package,
+                serial,
                 child,
             });
         }
@@ -69,15 +72,17 @@ impl Windows {
     fn state(&self) -> Json {
         let mut died = Vec::new();
         let mut up = Vec::new();
+        let mut ours = Vec::new();
         if let Ok(mut w) = self.0.lock() {
             w.retain_mut(|x| match x.child.try_wait() {
                 Ok(Some(status)) => {
                     let words = adb::last_words(&x.class);
-                    died.push(json!({ "class": x.class, "title": x.title, "package": x.package, "ok": status.success(), "words": words }));
+                    died.push(json!({ "class": x.class, "title": x.title, "package": x.package, "serial": x.serial, "ok": status.success(), "words": words }));
                     false
                 }
                 Ok(None) => {
-                    up.push(json!({ "class": x.class, "title": x.title, "package": x.package }));
+                    ours.push(x.child.id());
+                    up.push(json!({ "class": x.class, "title": x.title, "package": x.package, "serial": x.serial }));
                     true
                 }
                 Err(_) => false,
@@ -85,34 +90,39 @@ impl Windows {
         }
         // a mirror someone else started (a launcher entry, the dock) is the
         // same window to the page: it shows as up and Stop ends it
-        if !up.iter().any(|w| w["class"] == SCREEN_CLASS) {
-            if let Some(pid) = adb::mirror_pid() {
-                up.push(json!({ "class": SCREEN_CLASS, "title": "", "package": null, "external": true, "pid": pid }));
+        for (pid, serial) in adb::mirror_procs() {
+            if !ours.contains(&pid) {
+                up.push(json!({ "class": SCREEN_CLASS, "title": "", "package": null, "serial": serial, "external": true, "pid": pid }));
             }
         }
         json!({ "windows": up, "died": died })
     }
-    fn stop(&self, class: &str) -> bool {
+    /// Stop a window of this class — of this phone when `serial` is given.
+    fn stop(&self, class: &str, serial: Option<&str>) -> bool {
         let Ok(mut w) = self.0.lock() else {
             return false;
         };
         let mut found = false;
+        let mut ours = Vec::new();
         w.retain_mut(|x| {
-            if x.class == class {
+            if x.class == class && serial.is_none_or(|s| x.serial.as_deref() == Some(s)) {
                 found = true;
                 let _ = x.child.kill();
                 let _ = x.child.wait();
                 false
             } else {
+                ours.push(x.child.id());
                 true
             }
         });
         drop(w);
         if !found && class == SCREEN_CLASS {
             // the mirror another launch started: our own scrcpy, in this
-            // session (see `adb::mirror_pid`), asked to end like a window
-            if let Some(pid) = adb::mirror_pid() {
-                found = crate::tools::spawn_reaped("kill", &["-TERM", &pid.to_string()]);
+            // session (see `adb::mirror_procs`), asked to end like a window
+            for (pid, s) in adb::mirror_procs() {
+                if !ours.contains(&pid) && serial.is_none_or(|want| s.as_deref() == Some(want)) {
+                    found |= crate::tools::spawn_reaped("kill", &["-TERM", &pid.to_string()]);
+                }
             }
         }
         found
@@ -124,7 +134,7 @@ impl Windows {
             .lock()
             .map(|mut w| w.iter_mut().any(|x| matches!(x.child.try_wait(), Ok(None))))
             .unwrap_or(false)
-            || adb::mirror_pid().is_some()
+            || !adb::mirror_procs().is_empty()
     }
 }
 
@@ -253,7 +263,13 @@ pub async fn app_open(
     match open_app(bus, Some(&device), &package, &r#where, &opts).await {
         Ok(o) => {
             if let Some(child) = o.child {
-                windows.push(SCREEN_CLASS.into(), o.title, Some(package), child);
+                windows.push(
+                    SCREEN_CLASS.into(),
+                    o.title,
+                    Some(package),
+                    o.serial.clone(),
+                    child,
+                );
             }
             if let Some(serial) = o.serial {
                 grant_later(bus, &o.device, serial);
@@ -275,13 +291,16 @@ fn grant_later(bus: &Bus, device: &str, serial: String) {
 }
 
 /// The phone's screen in its window: brought forward when it is up, else
-/// opened (C3, C3′, C11). With `app`, that app starts on the phone's screen
-/// — over adb into the mirror that is up, or by scrcpy as the mirror opens
-/// (`--start-app`). The phone is woken first; one that was asleep or locked
-/// keeps its own screen dark and stays awake while the window is open.
-/// Answers how: `focused` (the window came forward), `running` (a mirror is
-/// starting, or there is no Hyprland to focus it with) or `opened` (with
-/// the scrcpy it started).
+/// opened (C3, C3′, C11). Only THIS phone's mirror counts (by the serial its
+/// scrcpy was started with, or its title, the phone's name): with two
+/// phones, the other's window is left alone and this one gets its own.
+/// With `app`, that app starts on the phone's screen — over adb into the
+/// mirror that is up, or by scrcpy as the mirror opens (`--start-app`). The
+/// phone is woken first; one that was asleep or locked keeps its own screen
+/// dark and stays awake while the window is open. Answers how: `focused`
+/// (the window came forward), `running` (a mirror is starting, or it could
+/// not be brought forward — no Hyprland, or Hyprland said no) or `opened`
+/// (with the scrcpy it started).
 pub async fn show_mirror(
     serial: &str,
     title: &str,
@@ -293,14 +312,18 @@ pub async fn show_mirror(
         o.screen_off = true;
         o.keep_active = true;
     }
-    if let Some(win) = adb::find_window(SCREEN_CLASS).await {
+    if let Some(win) = adb::find_window(serial, title).await {
         if let Some(pkg) = app {
             adb::start_app(serial, pkg).await?;
         }
-        adb::focus(&win).await;
-        return Ok(("focused", None));
+        let how = if adb::focus(&win).await {
+            "focused"
+        } else {
+            "running"
+        };
+        return Ok((how, None));
     }
-    if adb::mirror_pid().is_some() {
+    if adb::mirror_pid(serial).is_some() {
         if let Some(pkg) = app {
             adb::start_app(serial, pkg).await?;
         }
@@ -463,16 +486,21 @@ pub async fn screen_start(
         .await
         .map_err(|(_, m)| m)?;
     if let Some(child) = child {
-        windows.push(SCREEN_CLASS.into(), name, None, child);
+        windows.push(SCREEN_CLASS.into(), name, None, Some(serial.clone()), child);
     }
     grant_later(bus, &id, serial);
     Ok(how.into())
 }
 
-/// Stop a window this app opened (the screen, or one app by its class).
+/// Stop a mirror (this phone's when `serial` is given: the adb serial the
+/// page knows).
 #[tauri::command]
-pub async fn window_stop(windows: State<'_, Windows>, class: String) -> Result<bool, String> {
-    Ok(windows.stop(&class))
+pub async fn window_stop(
+    windows: State<'_, Windows>,
+    class: String,
+    serial: Option<String>,
+) -> Result<bool, String> {
+    Ok(windows.stop(&class, serial.as_deref().filter(|s| !s.is_empty())))
 }
 
 /// Which scrcpy windows of ours are up, and which just ended (with words).
@@ -519,19 +547,12 @@ async fn run(args: &[String]) -> Json {
         Err(e) => return err("no-device", &e),
     };
     if has("--adb-status") {
-        let picked = pick_device(&bus, device.as_deref()).await.ok();
-        let name = picked
-            .as_ref()
-            .map(|(_, n, _)| n.clone())
+        // a status probe only looks: it never changes the phone
+        let name = pick_device(&bus, device.as_deref())
+            .await
+            .map(|(_, n, _)| n)
             .unwrap_or_default();
-        let st = adb::status(&name).await;
-        // the link seen up: the phone's clipboard granted on the way (C9, once)
-        if let (Some((id, _, _)), Some(serial)) = (&picked, st["serial"].as_str()) {
-            if st["connected"] == true {
-                clip::ensure_once(&bus, id, serial).await;
-            }
-        }
-        return st;
+        return adb::status(&name).await;
     }
     if has("--apps") {
         let (id, name, reachable) = match pick_device(&bus, device.as_deref()).await {
