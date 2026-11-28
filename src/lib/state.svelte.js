@@ -8,6 +8,7 @@
 import * as api from "./api.js";
 import { numberKey } from "./format.js";
 import { toast, fail } from "./toast.svelte.js";
+import { watchWords } from "./watch.js";
 
 /** The pages. The ids are `ewe-mobile --page <id>` (public) — never rename. */
 export const PAGES = [
@@ -762,6 +763,22 @@ export async function mediaSet(what, value) {
   } catch (e) {
     fail(e, "The phone’s player didn’t answer.");
     loadMedia();
+  }
+}
+
+/** Watch here (FEATURE-RICH C8): the phone's video in the browser here, else its screen */
+export async function watchHere() {
+  const phone = current?.name ?? "the phone";
+  try {
+    const r = await api.watchHere(app.deviceId);
+    const w = watchWords(r, phone);
+    toast(w.message, w.tone);
+    if (r?.via === "screen") setTimeout(loadWindows, 800);
+    if (r?.via === "web") mediaSoon(); // the phone paused
+    return r;
+  } catch (e) {
+    fail(e, "Couldn’t move it here.");
+    return null;
   }
 }
 

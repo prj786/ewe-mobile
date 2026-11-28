@@ -8,8 +8,10 @@
   import Icon from "../components/ui/Icon.svelte";
   import Empty from "../components/ui/Empty.svelte";
   import Slider from "../components/ui/Slider.svelte";
-  import { app, view, mediaDo, mediaSet, mediaPosition } from "../state.svelte.js";
+  import { untrack } from "svelte";
+  import { app, view, mediaDo, mediaSet, mediaPosition, loadAdb, watchHere } from "../state.svelte.js";
   import { duration } from "../format.js";
+  import { canWatchHere, isYouTube, watchHint } from "../watch.js";
 
   const m = $derived(app.media);
   const on = $derived(view.usable);
@@ -26,6 +28,23 @@
     return () => clearInterval(t);
   });
   const position = $derived(m ? mediaPosition(now) : 0);
+
+  // Watch here (C8): YouTube moves as a page; anything else as the phone's
+  // screen, which needs the debugging link — asked for once when it matters
+  const youtube = $derived(isYouTube(m?.player));
+  const offer = $derived(on && canWatchHere(m, view.adbReady));
+  let moving = $state(false);
+  $effect(() => {
+    if (on && something && !youtube && app.adb == null) untrack(() => loadAdb());
+  });
+  async function watch() {
+    moving = true;
+    try {
+      await watchHere();
+    } finally {
+      moving = false;
+    }
+  }
 
   let seeking = $state(-1); // where the thumb is while it is held
   let volume = $state(-1); // … and the volume thumb
@@ -95,6 +114,24 @@
             <Icon name="next" />
           </button>
         </div>
+
+        {#if offer}
+          <button
+            type="button"
+            class="ewe-btn ewe-btn--secondary"
+            title={watchHint(m, view.device?.name)}
+            disabled={moving}
+            aria-busy={moving}
+            onclick={watch}
+          >
+            {#if moving}
+              <span class="ewe-spinner ewe-spinner--sm ewe-spinner--neutral" aria-hidden="true"></span>
+              {youtube ? "Finding the video…" : "Opening the screen…"}
+            {:else}
+              <Icon name="monitorPlay" /> Watch here
+            {/if}
+          </button>
+        {/if}
 
         <div class="player__volume">
           <Slider

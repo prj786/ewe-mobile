@@ -310,6 +310,22 @@ export function install(params) {
       later(150, () => emit({ kind: "media", device: phone.id }));
       return null;
     },
+    watch_here: () => {
+      // C8: YouTube moves as a page, anything else as the screen (adb)
+      if (/youtube/i.test(media.player) && media.title) {
+        media.playing = false;
+        later(150, () => emit({ kind: "media", device: phone.id }));
+        const t = Math.floor(media.position / 1000) + 1;
+        const answer = { ok: true, via: "web", url: `https://www.youtube.com/watch?v=aaaaaaaaaaa&t=${t}`, title: media.title };
+        return new Promise((done) => later(900, () => done(answer)));
+      }
+      if (!media.title) return { ok: false, error: "nothing-playing", message: `Nothing is playing on ${phone.name}.` };
+      if (connected) {
+        later(500, () => windows.push({ class: "ewe-mobile-screen", title: phone.name, package: null }));
+        return { ok: true, via: "screen" };
+      }
+      return { ok: false, error: "cannot-move", message: "Only YouTube can move here; switch on the screen link to watch anything else here." };
+    },
     media_set: ({ what, value }) => {
       media[what] = value;
       if (what === "player") Object.assign(media, value === "YouTube" ? { title: "How sheep are sheared", artist: "Wool Works", album: "", art: "" } : { title: "Suliko", artist: "Trio Mandili", album: "With Love", art: cover });

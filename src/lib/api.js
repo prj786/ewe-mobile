@@ -51,6 +51,8 @@ export const media = (device) => invoke("media", { device });
 export const mediaAction = (device, action) => invoke("media_action", { device, action });
 /** what: volume | position | player */
 export const mediaSet = (device, what, value) => invoke("media_set", { device, what, value });
+/** the phone's video here (FEATURE-RICH C8): the `--watch-here` JSON, { ok, via: web | screen | search, … } */
+export const watchHere = (device) => invoke("watch_here", { device });
 
 // sharing
 /** send files that were dropped on the window (the backend checks they were) */
