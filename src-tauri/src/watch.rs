@@ -601,7 +601,7 @@ pub async fn watch_here(
         } => {
             let opts = crate::adb::ScreenOpts::default();
             match screen::screen_start(link, windows, device, opts).await {
-                Ok(()) => Ok(json!({ "ok": true, "via": "screen" })),
+                Ok(how) => Ok(json!({ "ok": true, "via": "screen", "mirror": how })),
                 Err(_) => Ok(otherwise(o).await),
             }
         }
