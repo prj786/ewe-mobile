@@ -58,6 +58,26 @@ pub fn data_bytes(url: &str) -> Option<(String, Vec<u8>)> {
     Some((mime, bytes))
 }
 
+/// The largest picture a phone may hand over: 4096 px a side (a notification
+/// icon, a contact's photo, album art). A bigger one — or one whose
+/// decoding would ask for more memory than its pixels need — is no picture.
+const MAX_SIDE: u32 = 4096;
+
+/// Phone-supplied bytes as an image, within [`MAX_SIDE`] (review 5): the
+/// header is read first and a picture too large is never decoded.
+fn load(bytes: &[u8]) -> Option<::image::DynamicImage> {
+    let mut limits = ::image::Limits::default();
+    limits.max_image_width = Some(MAX_SIDE);
+    limits.max_image_height = Some(MAX_SIDE);
+    // the pixels of the largest picture taken, as RGBA, and room to work
+    limits.max_alloc = Some(2 * 4 * u64::from(MAX_SIDE) * u64::from(MAX_SIDE));
+    let mut reader = ::image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    reader.limits(limits);
+    reader.decode().ok()
+}
+
 /// Decode a `data:` URL into a picture at most `max_side` pixels on its
 /// longer side (a raster one; an SVG is drawn at whatever size it is given).
 /// `None` for "" or anything that is no picture. Blocking: call it in a job.
@@ -69,7 +89,7 @@ pub fn decode(url: &str, max_side: u32) -> Option<Pic> {
     if mime == "image/svg+xml" {
         return Some(Pic::Vector(svg::Handle::from_memory(bytes)));
     }
-    let img = ::image::load_from_memory(&bytes).ok()?;
+    let img = load(&bytes)?;
     let img = if img.width().max(img.height()) > max_side {
         img.thumbnail(max_side, max_side)
     } else {
@@ -90,7 +110,7 @@ pub fn decode_square(url: &str, side: u32) -> Option<Pic> {
     if mime == "image/svg+xml" {
         return Some(Pic::Vector(svg::Handle::from_memory(bytes)));
     }
-    let img = ::image::load_from_memory(&bytes).ok()?;
+    let img = load(&bytes)?;
     let (w, h) = (img.width(), img.height());
     let c = w.min(h);
     let img = img.crop_imm((w - c) / 2, (h - c) / 2, c, c);
@@ -107,6 +127,26 @@ pub fn decode_square(url: &str, side: u32) -> Option<Pic> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn png(w: u32, h: u32) -> String {
+        use base64::Engine;
+        let img = ::image::RgbaImage::new(w, h);
+        let mut out = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut out, ::image::ImageFormat::Png).unwrap();
+        format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(out.into_inner())
+        )
+    }
+
+    #[test]
+    fn a_picture_larger_than_the_limit_is_no_picture() {
+        // review 5: a phone's picture is read within 4096 px a side
+        assert!(decode(&png(4096, 2), 128).is_some());
+        assert!(decode(&png(4097, 2), 128).is_none());
+        assert!(decode(&png(2, 4097), 128).is_none());
+        assert!(decode_square(&png(4097, 4097), 96).is_none());
+    }
 
     #[test]
     fn data_urls_both_ways() {
