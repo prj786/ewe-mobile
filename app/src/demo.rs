@@ -419,8 +419,13 @@ impl Demo {
         }
     }
 
-    /// The mock's query parameters of a scene.
-    fn query(&mut self, q: &str) {
+    /// The mock's query parameters of a scene (`scene=…&adb=…&clip=…`, the
+    /// second column of mock-shots.sh): a page's `demo_scene` calls it for
+    /// its own scenes (the window's are in `QUERIES`). Call it once, first.
+    pub fn query(&mut self, q: &str) {
+        // a second call (a page's demo_scene for a scene the window has no
+        // query for) starts the scripted moments over
+        self.moments.clear();
         for kv in q.split('&').filter(|s| !s.is_empty()) {
             let (k, v) = kv.split_once('=').unwrap_or((kv, "1"));
             match k {

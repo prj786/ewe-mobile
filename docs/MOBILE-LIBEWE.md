@@ -232,10 +232,12 @@ pub fn demo_scene(d: &mut Demo, scene)        // a scene's changes to them (d.ex
 - **Pure logic** (remote.js, apps.js, watch.js, format.js' talk part) goes in your page's module
   or a new file of yours (`pages/<id>/…` or `store/<area>/…`), tested against the old
   `tests/*.test.js` cases.
-- **Scenes**: implement every scene of yours in `scripts/scenes.md` (exact names) in
-  `demo.rs`-style: a scene's query and `pre` in your `demo_scene` (the demo has `scene`, `adb`,
-  `clip`, `stock`, `mirror`, `nosshfs`, `hang(cmd)`, `fail(cmd, words)`, `wraps`, `extra`), its
-  clicks and typing in your `scene`; the data is devmock.js'. `PATH=$PWD/tests/fakebin:$PATH
+- **Scenes**: implement every scene of yours in `scripts/scenes.md` (exact names): its query in
+  your `demo_scene` (`if scene == "screen-tools" { d.query("adb=none") }` — `Demo::query` takes
+  mock-shots.sh's second column; the demo has `scene`, `adb`, `clip`, `stock`, `mirror`, `nosshfs`,
+  `moments`, `hang(cmd)`, `fail(cmd, words)`, `wraps`, `extra`), its `pre` there too, its clicks and
+  typing in your `scene` (run 600 ms after the page opened, after the demo's scripted events); the
+  data is devmock.js'. `PATH=$PWD/tests/fakebin:$PATH
   scripts/shots.sh target/debug/ewe-mobile-next <dir> <scene…>` shoots them (both themes,
   `-w<W>`), `python3 -I scripts/side.py <dir> <scene-theme…>` puts them beside the references
   (`<dir>/ref`). Look at every pair.
@@ -278,8 +280,9 @@ What to watch, per slice:
   (Today · Yesterday · Monday, 17 November — ICU `MDE::long`/`YMDE::long`), `smsParts` (GSM-7 vs
   UCS-2: "Sends as 2 messages"), `linkify`, `kindWord`, `isNumber`; keep their node tests as Rust
   cases. Georgian sorts last in Contacts (`localeCompare`), initials never upper-case Georgian. The
-  composer grows (textarea); Enter sends, Shift+Enter breaks. The split tiers (820: one pane; 700:
-  two panes with the icon rail; 560: one pane) are by the window's width. Risk: the attachment
+  composer grows (textarea); Enter sends, Shift+Enter breaks. The split pages go to one pane below
+  **640 px of pane** (`container: split / inline-size` — the pane's width, not the window's: 820
+  is one pane with the full rail, 700 two panes with the icon rail, 560 one pane). Risk: the attachment
   event matches the uid by name or file name; one wanted at a time opens.
 - **files + media**: the position moves while playing — a subscription on the Media page only
   (`media::position(cx, now)`), never a per-frame message; the volume slider holds its value until
@@ -655,6 +658,30 @@ phone|notifications|devices|welcome` scene of `scenes.md`; ~3 s a shot on the de
 
 ## Measured
 
+**Phase 1, 2026-12-13** — `scripts/measure.sh`, headless cage 1280×720, Ewe Dark
+(`…/mobile-port/theme-dark`), a fixture home each, no network (`unshare --net`), a private bus with
+no activation and the repo's stand-in daemon (one paired Pixel 9 in reach), every phone-reaching
+tool refused, `PERF_PAGES=all` (the ten ids handed to the running window with `--page`, 2 s apart),
+1 warm-up + 5 runs each, back to back on a box at load ~5 (the other agents' builds): the Tauri
+release build of this branch (`npm ci && npm run tauri build -- --no-bundle`, mobile-core inside)
+against `target/release/ewe-mobile-next` (fat LTO, opt-level "s", tiny-skia at 3, stripped).
+
+| | Tauri + WebKitGTK (this branch) | ewe-mobile-next (libewe, tiny-skia) |
+|---|---|---|
+| first frame | 315 ms (285–416) | **56 ms** (55–72) |
+| painted (settled look) | 451 ms (383–518) | **73 ms** (72–88) |
+| PSS at +5 s | 263.8 MB (ewe-mobile 102.0 + WebKitWebProcess 143.5 + WebKitNetworkProcess 18.7) | **23.6 MB** (one process) |
+| RSS at +5 s | 483.5 MB | 30.6 MB |
+| PSS after all ten pages | 273.5 MB (271.6–275.0) | **23.8 MB** (23.6–24.0; seven pages are placeholders) |
+| processes | 3 | 1 |
+| binary | 7.0 MB + webkit2gtk-4.1 + gtk3 | 17.9 MB stripped (no WebKit) |
+
+Both builds painted the same Phone page from the stand-in (`PERF_KEEP` frames: Pixel 9 connected,
+Send clipboard, Clipboard both ways with "Screen link", "Nothing waiting on the phone.") and every
+`--page` hand-over reached the running window; the Devices frames of the two builds differ in 1.6 %
+of pixels. The after-pages number says little until the slices fill their pages; phase 3 measures
+again.
+
 ## Known differences
 
 From `feat/feature-rich`'s page, on purpose (phase 1; the lead's decisions marked):
@@ -742,3 +769,20 @@ Built app-side for now (libewe stays at `0fa4886`):
   `menu-floating` (⋯ menus lie in the row), the scrcpy first-listing wording, `--apps`/`--screen`
   being verbs that change things, `ewe-mobile-app-<package>` still named in ewe's `hyprland.lua`
   comment and `CLAUDE.md` though C3′ removed it.
+- 2026-12-13: **phase 1 done** on `feat/mobile-libewe` (worktree `.wt/mobile-libewe`): mobile-core
+  split (`4034235`; the Tauri build on it through `src-tauri/src/commands.rs`, `cargo check` and
+  `clippy -D warnings` clean there; `tests/smoke.sh` green on `ewe-mobile-next`); the app
+  `ewe-mobile-next` (`6f86a00` …): the window, the rail with the phone in use, the boot states, the
+  call and away banners, a feature turned off, live KDE Connect events (the Feed subscription), toasts,
+  the live theme, single instance with the arguments handed over, the headless verbs before all of it
+  (`mobile_core::launch`), `--version`, `--shot=` on devmock.js' answers, the window-wide drop;
+  **Devices** (welcome, pairing, rename, the features, Unpair), **Phone** and **Notifications** at
+  parity; seven placeholders. Tests: mobile-core 87 (+ 8 ignored private-bus/live), the app's 18
+  unit + 14 flow + 2 command-line (every verb on the built binary). Shots: the 60 phase-1 scenes
+  (`boot|not|call|missed|phone|notifications|devices|welcome`, widths included) × 2 themes = 120
+  pairs beside the references (`side.py`), all within 4 % of pixels (font rasterisation); ~25
+  pairs looked at closely (every page and state kind, both themes, 700 and 560), the rest ranked by
+  their diff — the visible differences are under Known differences. Measured (above): first frame
+  56 ms vs 315, PSS 23.6 MB vs 263.8, and on the real back end (the stand-in daemon) both builds
+  paint the same page. Merged `mobile/ref` (`90a8171`,
+  `bb06e98`). Phase 2's three slices can start from here (see "Phase 2: the split").
