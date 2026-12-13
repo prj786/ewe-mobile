@@ -289,10 +289,11 @@ pub fn update(cx: &mut Cx, msg: Msg) -> Task<Message> {
                 return Task::none();
             }
             cx.api.offer(&paths);
-            let list: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
+            // the paths as the system gave them (review 8: a name that is
+            // not UTF-8 is sent whole)
             let api = cx.api.clone();
             let device = cx.device_id();
-            Task::perform(async move { api.share_files(&device, &list).await }, |r| {
+            Task::perform(async move { api.share_files(&device, &paths).await }, |r| {
                 m(Msg::Sent(r))
             })
         }

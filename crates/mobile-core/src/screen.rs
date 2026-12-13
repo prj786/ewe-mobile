@@ -231,7 +231,8 @@ pub async fn apps_scrcpy(link: &Link, device: String, refresh: bool) -> Result<J
     if let Some(dir) = file.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let _ = std::fs::write(&file, v.to_string());
+    // whole or not at all: a reader never sees half a list (review 8)
+    let _ = apps::atomic_write(&file, v.to_string().as_bytes());
     Ok(v)
 }
 

@@ -334,10 +334,20 @@ impl Api {
 
     // ── sharing ─────────────────────────────────────────────────────────
 
-    /// Files dropped on the window (only those offered are sent): how many went.
-    pub async fn share_files(&self, device: &str, paths: &[String]) -> Result<usize, String> {
-        self.call("share_files", json!({ "device": device, "paths": paths }))
-            .await
+    /// Files dropped on the window (only those offered are sent): how many
+    /// went. The paths go to the back end as they are (a name that is not
+    /// UTF-8 is not mangled on the way: JSON is only the fake's transport).
+    pub async fn share_files(&self, device: &str, paths: &[PathBuf]) -> Result<usize, String> {
+        match &self.0 {
+            Inner::Real(b) => {
+                kdc::share_paths(&b.link, &b.offered, device.to_string(), paths.to_vec()).await
+            }
+            Inner::Fake(_) => {
+                let paths: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
+                self.call("share_files", json!({ "device": device, "paths": paths }))
+                    .await
+            }
+        }
     }
     /// ewe's file picker, then send: how many went (0 = cancelled).
     pub async fn share_pick(&self, device: &str) -> Result<usize, String> {

@@ -765,11 +765,24 @@ pub async fn share_files(
     device: String,
     paths: Vec<String>,
 ) -> Result<usize, String> {
-    let files: Vec<PathBuf> = paths
-        .iter()
-        .map(PathBuf::from)
-        .filter(|p| offered.take(p))
-        .collect();
+    share_paths(
+        link,
+        offered,
+        device,
+        paths.into_iter().map(PathBuf::from).collect(),
+    )
+    .await
+}
+
+/// [`share_files`] with the paths as the system gave them (a name that is
+/// not UTF-8 goes through whole: the URL is made of its bytes).
+pub async fn share_paths(
+    link: &Link,
+    offered: &Offered,
+    device: String,
+    paths: Vec<PathBuf>,
+) -> Result<usize, String> {
+    let files: Vec<PathBuf> = paths.into_iter().filter(|p| offered.take(p)).collect();
     send_files(link.bus().await?, &device, files).await
 }
 
@@ -1191,6 +1204,19 @@ pub async fn open_link(url: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dropped_file_whose_name_is_not_utf8_is_sent_whole() {
+        // review 8: the paths reach share_paths as the system gave them;
+        // through a lossy string the offered file would never be found
+        use std::os::unix::ffi::OsStrExt;
+        let p = PathBuf::from(std::ffi::OsStr::from_bytes(b"/home/you/caf\xe9.jpg"));
+        let offered = Offered::default();
+        offered.offer(std::slice::from_ref(&p));
+        assert!(!offered.take(Path::new(&p.display().to_string())));
+        assert!(offered.take(&p));
+        assert_eq!(tools::file_url(&p), "file:///home/you/caf%E9.jpg");
+    }
 
     #[test]
     fn the_package_of_a_notification() {

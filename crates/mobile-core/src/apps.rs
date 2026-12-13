@@ -259,7 +259,7 @@ pub fn device_dir(base: &Path, dev_id: &str) -> Option<PathBuf> {
 }
 
 /// Whole file or nothing: a temp file beside it, then rename.
-fn atomic_write(path: &Path, data: &[u8]) -> io::Result<()> {
+pub(crate) fn atomic_write(path: &Path, data: &[u8]) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
