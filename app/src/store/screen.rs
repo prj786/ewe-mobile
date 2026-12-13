@@ -183,6 +183,10 @@ pub struct Screen {
     /// `loadAdb`'s sequence: the Screen page asks every 3 s, the Apps page
     /// on the way in — an older look never overwrites a newer one.
     pub adb_seq: u64,
+    /// the adb look that is out (its sequence), 0 for none: a timer's look
+    /// waits for it (adb can take 10 s to answer; the Screen page asks
+    /// every 3)
+    pub adb_out: u64,
     /// `loadWindows`' sequence (polled every 2 s / 3 s).
     pub windows_seq: u64,
     /// `loadScrcpyApps`' sequence, and whether one is out (12 s and more).
@@ -207,6 +211,7 @@ impl Default for Screen {
             share_seq: 0,
             opts: None,
             adb_seq: 0,
+            adb_out: 0,
             windows_seq: 0,
             scrcpy_seq: 0,
             scrcpy_out: false,
@@ -487,6 +492,14 @@ pub fn load_keyboard(cx: &mut Cx) -> Task<Message> {
     })
 }
 
+/// A timer's `loadAdb()`: none while a look is out.
+pub fn poll_adb(cx: &mut Cx) -> Task<Message> {
+    if cx.store.screen.adb_out != 0 {
+        return Task::none();
+    }
+    load_adb(cx)
+}
+
 /// `loadAdb()`: what the debugging link is (tools, paired, connected,
 /// the phone's Wireless debugging services). A look only.
 pub fn load_adb(cx: &mut Cx) -> Task<Message> {
@@ -496,6 +509,7 @@ pub fn load_adb(cx: &mut Cx) -> Task<Message> {
     }
     cx.store.screen.adb_seq += 1;
     let seq = cx.store.screen.adb_seq;
+    cx.store.screen.adb_out = seq;
     let api = cx.api.clone();
     let d = device.clone();
     Task::perform(async move { api.adb_status(&d).await }, move |r| {
@@ -821,6 +835,9 @@ pub fn update(cx: &mut Cx, msg: Msg) -> Task<Message> {
         }
         Msg::LoadAdb => load_adb(cx),
         Msg::AdbLoaded { device, seq, r } => {
+            if seq == cx.store.screen.adb_out {
+                cx.store.screen.adb_out = 0;
+            }
             if device != cx.store.device_id || seq != cx.store.screen.adb_seq {
                 return Task::none();
             }

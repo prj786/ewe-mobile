@@ -945,3 +945,26 @@ fn every_scene_of_the_slice_sets_its_page_up() {
         assert!(has(&a, &core, words), "{scene}: {words}");
     }
 }
+
+#[test]
+fn the_links_timer_waits_for_a_look_that_is_out() {
+    let tap = Tap::new(Demo::for_scene("screen", true));
+    let core = core();
+    let mut run = Runner::new();
+    let mut a = started(&tap, &core, &mut run);
+    tap.take();
+    // adb takes its time: the timer's looks wait for it
+    tap.hang("adb_status");
+    run.send(&mut a, &core, Message::Go(Route::Screen));
+    for _ in 0..4 {
+        run.send(&mut a, &core, scr(screen::Msg::PollAdb));
+    }
+    run.settle(&mut a, &core, SOON);
+    assert_eq!(tap.of("adb_status").len(), 1);
+    assert!(has(&a, &core, "Looking…"));
+    // the windows are this process's own list: every 2 s, as in 0.2.x
+    tap.take();
+    run.send(&mut a, &core, scr(screen::Msg::PollWindows));
+    run.settle(&mut a, &core, SOON);
+    assert_eq!(tap.names(), ["windows_state"]);
+}

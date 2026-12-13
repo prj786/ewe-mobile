@@ -39,6 +39,8 @@ const POLL_SETUP: Duration = Duration::from_secs(3); // ewe-lint: allow — Scre
 const POLL_READY: Duration = Duration::from_secs(10); // ewe-lint: allow — Screen.svelte's 10 s
 /// The windows of ours, every 2 s.
 const POLL_WINDOWS: Duration = Duration::from_secs(2); // ewe-lint: allow — Screen.svelte's 2 s
+/// `--shot`: a scene's steps wait this long for the page to be read.
+pub const SCENE_RETRY: Duration = Duration::from_millis(200); // ewe-lint: allow — the shots' pause
 /// The pairing code: six digits.
 const CODE_LEN: usize = 6;
 
@@ -94,6 +96,8 @@ pub enum Msg {
     Quick(bool),
     StayAwake(bool),
     Quality(&'static str),
+    /// `--shot`: the scene's steps once the page has read the link.
+    Scene(String),
 }
 
 fn m(msg: Msg) -> Message {
@@ -229,7 +233,7 @@ pub fn update(st: &mut State, cx: &mut Cx, msg: Msg) -> Task<Message> {
             }
             Task::none()
         }
-        Msg::PollAdb => store::load_adb(cx),
+        Msg::PollAdb => store::poll_adb(cx),
         Msg::PollWindows => store::load_windows(cx),
         Msg::Code(v) => {
             // maxlength="6"
@@ -312,6 +316,7 @@ pub fn update(st: &mut State, cx: &mut Cx, msg: Msg) -> Task<Message> {
         Msg::Quick(v) => set(cx, |o| o.quick = v),
         Msg::StayAwake(v) => set(cx, |o| o.stay_awake = v),
         Msg::Quality(q) => set(cx, |o| o.quality = q.into()),
+        Msg::Scene(name) => scene(st, cx, &name),
     }
 }
 
@@ -707,6 +712,23 @@ pub fn subscription(_st: &State, cx: &Cx) -> Subscription<Message> {
 
 /// `--shot=<scene>`: what mock-shots.sh clicked and typed.
 pub fn scene(st: &mut State, cx: &mut Cx, scene: &str) -> Task<Message> {
+    // the harness clicked once the page showed the link (a busy box may
+    // take longer than its 600 ms to boot)
+    const STEPS: [&str; 7] = [
+        "screen-end",
+        "screen-clip-allowing",
+        "screen-starting",
+        "screen-started",
+        "screen-options",
+        "screen-pairing-code",
+        "screen-pair-wrong",
+    ];
+    if !STEPS.contains(&scene) {
+        return Task::none();
+    }
+    if cx.device_id().is_empty() || cx.store.screen.adb.is_none() {
+        return crate::cx::after(SCENE_RETRY, m(Msg::Scene(scene.into())));
+    }
     match scene {
         "screen-end" | "screen-clip-allowing" => crate::demo::scroll_end(),
         "screen-starting" | "screen-started" => update(st, cx, Msg::Mirror),

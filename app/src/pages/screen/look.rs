@@ -15,11 +15,16 @@ use ewe::widget::{SpinnerTone, spinner};
 use crate::app::Message;
 use crate::parts;
 
-/// `words` in a type style, `**strong**` in bold (`<strong>`: bolder) and
-/// `` `code` `` in the mono face (`<code>`).
-pub fn marked<'a>(words: &str, ty: Type, class: TextClass) -> ewe::widget::Rich<'a, (), Message> {
-    let st = ty.style();
-    let base = ewe::font::for_style(&st);
+/// Joins a mark to the word it sits in: cosmic-text (0.15) shapes an
+/// all-ASCII word in one run, so a face that changes inside one —
+/// `(~/.android)`, `debugging**,**` — is lost; a word joiner (zero width,
+/// no break) makes the word take the path that follows every span.
+const JOIN: char = '\u{2060}';
+
+/// `words` as spans: `**strong**` in bold (`<strong>`: bolder), `` `code` ``
+/// in the mono face at `font-size-s` (app.css' `code`), the rest in `base`.
+pub fn spans_of<'a>(words: &str, base: Font) -> Vec<Span<'a, (), Font>> {
+    let s = ewe::theme::tokens().size;
     let strong = Font {
         weight: Weight::Bold,
         ..base
@@ -44,10 +49,22 @@ pub fn marked<'a>(words: &str, ty: Type, class: TextClass) -> ewe::widget::Rich<
         if i > 0 {
             spans.push(Span::new(rest[..i].to_string()));
         }
-        spans.push(Span::new(after[..end].to_string()).font(font));
+        let span = Span::new(format!("{JOIN}{}{JOIN}", &after[..end])).font(font);
+        spans.push(if mark == "`" {
+            span.size(s.font_s)
+        } else {
+            span
+        });
         rest = &after[end + mark.len()..];
     }
-    ewe::widget::rich_text(spans)
+    spans
+}
+
+/// `words` in a type style, with their marks ([`spans_of`]).
+pub fn marked<'a>(words: &str, ty: Type, class: TextClass) -> ewe::widget::Rich<'a, (), Message> {
+    let st = ty.style();
+    let base = ewe::font::for_style(&st);
+    ewe::widget::rich_text(spans_of(words, base))
         .size(st.size)
         .line_height(Pixels(st.line_height))
         .font(base)
@@ -97,14 +114,31 @@ pub fn alert<'a>(
         .into()
 }
 
-/// `.costs`: a disc before each item, the items `space-xxs` apart.
+/// `.costs`: a disc before each item (`list-style: disc` in the list's
+/// `space-md` of padding), the items `space-xxs` apart.
 pub fn bullets<'a>(items: &[&str]) -> Element<'a, Message> {
-    let s = ewe::theme::tokens().size;
+    let t = ewe::theme::tokens();
+    let s = &t.size;
+    // the body's disc: 5 px, on the first line's middle
+    let side = s.space_xs + t.shape.border_1;
+    let pad = Padding {
+        top: (s.line_md - side) / 2.0,
+        left: s.space_xxs,
+        ..Padding::ZERO
+    };
     let rows = items.iter().map(|w| {
+        let disc = container(ewe::iced::widget::space().width(side).height(side)).class(
+            Container::custom(|th: &ewe::Theme| container::Style {
+                background: Some(ewe::theme::bg(th.colors().text_primary)),
+                border: ewe::iced::Border {
+                    radius: th.tokens().shape.full.into(),
+                    ..ewe::iced::Border::default()
+                },
+                ..container::Style::default()
+            }),
+        );
         row![
-            container(parts::styled(Type::Body, "•").class(TextClass::Primary))
-                .width(s.space_md)
-                .center_x(s.space_md),
+            container(disc).padding(pad).width(s.space_md),
             marked(w, Type::Body, TextClass::Primary),
         ]
         .into()
@@ -214,4 +248,48 @@ pub fn with_spinner<'a>(words: Element<'a, Message>) -> Element<'a, Message> {
         .spacing(s.space_xs)
         .align_y(Alignment::End)
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use ewe::iced::advanced::graphics::text::{Paragraph, font_system};
+    use ewe::iced::advanced::text::{self, Paragraph as _, Span};
+    use ewe::iced::{Font, Pixels, Size};
+
+    fn width(spans: &[Span<'_, (), Font>]) -> f32 {
+        Paragraph::with_spans(text::Text {
+            content: spans,
+            bounds: Size::new(1000.0, 100.0),
+            size: Pixels(11.0),
+            line_height: text::LineHeight::default(),
+            font: ewe::font::SANS,
+            align_x: text::Alignment::Left,
+            align_y: ewe::iced::alignment::Vertical::Top,
+            shaping: text::Shaping::Advanced,
+            wrapping: text::Wrapping::None,
+        })
+        .min_bounds()
+        .width
+    }
+
+    #[test]
+    fn a_mark_inside_a_word_keeps_its_face() {
+        {
+            let mut fs = font_system().write().unwrap_or_else(|e| e.into_inner());
+            for f in ewe::font::FILES {
+                fs.load_font(std::borrow::Cow::Borrowed(f));
+            }
+        }
+        let plain = width(&super::spans_of("adb (~/.android), never", ewe::font::SANS));
+        let coded = width(&super::spans_of(
+            "adb (`~/.android`), never",
+            ewe::font::SANS,
+        ));
+        // Geist Mono is wider than Geist: the code is in its own face
+        assert!(coded > plain + 5.0, "{coded} vs {plain}");
+        let spans = super::spans_of("tap **Pair**. Then", ewe::font::SANS);
+        assert_eq!(spans.len(), 3);
+        assert_eq!(spans[1].text.trim_matches(super::JOIN), "Pair");
+        assert_eq!(spans[2].text, ". Then");
+    }
 }

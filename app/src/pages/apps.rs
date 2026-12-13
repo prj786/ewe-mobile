@@ -77,6 +77,8 @@ pub enum Msg {
     Stop,
     Launcher(bool),
     PollWindows,
+    /// `--shot`: the scene's steps once the list and the link are read.
+    Scene(String),
 }
 
 fn m(msg: Msg) -> Message {
@@ -202,6 +204,7 @@ pub fn update(st: &mut State, cx: &mut Cx, msg: Msg) -> Task<Message> {
             screen_store::Msg::SetLauncher(on),
         ))),
         Msg::PollWindows => store::load_windows(cx),
+        Msg::Scene(name) => scene(st, cx, &name),
     }
 }
 
@@ -734,6 +737,29 @@ pub fn subscription(_st: &State, _cx: &Cx) -> Subscription<Message> {
 
 /// `--shot=<scene>`: what mock-shots.sh clicked and typed.
 pub fn scene(st: &mut State, cx: &mut Cx, scene: &str) -> Task<Message> {
+    const STEPS: [&str; 11] = [
+        "apps-end",
+        "apps-search",
+        "apps-search-none",
+        "apps-hide-sys",
+        "apps-menu",
+        "apps-opening",
+        "apps-opened-phone",
+        "apps-scrcpy-loading",
+        "apps-scrcpy",
+        "apps-scrcpy-refresh",
+        "apps-launcher-off",
+    ];
+    if !STEPS.contains(&scene) {
+        return Task::none();
+    }
+    let s = &cx.store.screen;
+    if cx.device_id().is_empty() || !s.apps.ready || s.adb.is_none() {
+        return crate::cx::after(
+            crate::pages::screen::SCENE_RETRY,
+            m(Msg::Scene(scene.into())),
+        );
+    }
     match scene {
         "apps-end" => crate::demo::scroll_end(),
         "apps-search" => update(st, cx, Msg::Query("cal".into())),

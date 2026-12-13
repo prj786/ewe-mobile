@@ -132,6 +132,8 @@ pub enum Msg {
         device: String,
         acks: u64,
     },
+    /// `--shot`: the scene's steps once the phone said it takes keys.
+    Scene(String),
 }
 
 fn m(msg: Msg) -> Message {
@@ -465,6 +467,7 @@ pub fn update(st: &mut State, cx: &mut Cx, msg: Msg) -> Task<Message> {
             tasks.push(expect_answer(cx));
             Task::batch(tasks)
         }
+        Msg::Scene(name) => scene(st, cx, &name),
         Msg::Expect {
             shown,
             device,
@@ -831,6 +834,13 @@ pub fn scene(st: &mut State, cx: &mut Cx, scene: &str) -> Task<Message> {
         }
         Task::batch(t)
     };
+    let typing = matches!(scene, "remote-typing" | "remote-untaken");
+    if typing && !can(cx).keys {
+        return after(
+            crate::pages::screen::SCENE_RETRY,
+            m(Msg::Scene(scene.into())),
+        );
+    }
     match scene {
         "remote-typing" => typed(st, cx, &["H", "e", "l", "l", "o"]),
         "remote-untaken" => typed(st, cx, &["H", "i"]),
