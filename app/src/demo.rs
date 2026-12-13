@@ -588,6 +588,21 @@ impl Demo {
             .unwrap_or(true)
     }
 
+    /// The phone accepted the pairing this computer asked for (the mock's
+    /// `later(1800, …)` after `request`; tests say when).
+    pub fn pair_done(&self, device: &str) {
+        if let Ok(mut devs) = self.devices.lock()
+            && let Some(d) = devs.iter_mut().find(|x| x["id"] == device)
+        {
+            d["paired"] = json!(true);
+            d["pairState"] = json!(3);
+            d["pairRequested"] = json!(false);
+            d["loaded"] = d["supported"].clone();
+            d["battery"] = json!({ "charge": 64, "charging": false });
+            d["signal"] = json!({ "type": "LTE", "strength": 3 });
+        }
+    }
+
     /// `emit(payload)`: a daemon event, if the window listens.
     pub fn emit(&self, ev: Value) {
         if let Some(e) = self.emit.lock().ok().and_then(|e| e.clone()) {

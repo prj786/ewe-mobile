@@ -99,6 +99,20 @@ impl Feed {
         }
     }
 
+    /// The events waiting in the feed while no subscription has taken it
+    /// (the tests pump them by hand).
+    pub fn drain(&self) -> Vec<Value> {
+        let mut out = Vec::new();
+        if let Ok(mut g) = self.rx.lock()
+            && let Some(rx) = g.as_mut()
+        {
+            while let Ok(v) = rx.try_recv() {
+                out.push(v);
+            }
+        }
+        out
+    }
+
     fn stream(&self) -> impl Stream<Item = Message> + use<> {
         let rx = self.rx.lock().ok().and_then(|mut r| r.take());
         ewe::iced::futures::stream::unfold(rx, |rx| async move {

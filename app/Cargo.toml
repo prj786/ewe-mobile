@@ -38,3 +38,4 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 [dev-dependencies]
 libewe = { git = "https://github.com/prj786/libewe", rev = "0fa4886d8cf258ae1b685c9a046bfd515d5e91ac", features = ["test-utils"] }
 iced_runtime = "0.14"
+tokio = { version = "1", features = ["rt", "time", "test-util"] }
