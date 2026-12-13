@@ -55,6 +55,252 @@ before any release whether they ship.
 | 3 | merge, parity shots, measurements, a read-only review (Fable), fixes, switch checklist | lead + agents |
 | 4 | switch + release — **only when the owner says** (the repo is private; ewe Mobile is not in `[ewe]`) | lead |
 
+## Layout (as built, phase 1)
+
+```
+Cargo.toml           the native workspace: crates/mobile-core + app (src-tauri excluded: its own
+                     lock and target, so the Tauri CLI, the PKGBUILD and tests/*.sh build it as
+                     before). [patch.crates-io] iced_tiny_skia = libewe's, same rev; release: fat
+                     LTO, opt-level "s", tiny-skia/-path/iced_tiny_skia at 3; profile `fast`.
+crates/mobile-core   mobile-core: no UI toolkit. Moved out of src-tauri/src with git mv: adb, apps,
+                     bus, clip, contacts, crash, events, kdc, runcommand, screen, send, tools, watch
+                     (their tests with them: 87 + 8 ignored private-bus/live ones, run by tests/*.sh
+                     with `cargo test -p mobile-core`). State<'_, T> → &T; events go to a callback
+                     (events::Emit, Komble's Ctx pattern); share_pick takes a Picker (the window's
+                     portal call). New: api (api.js as typed methods over one invoke, real =
+                     Backend — the bus, Allowed, Offered, the scrcpy windows, the adb server, the
+                     picker — or a Fake; a Recorder), launch (--page, the headless verbs in the
+                     Tauri build's order — both builds call launch::headless), rt (spawn on the
+                     caller's runtime or the crate's own; block_on for the verbs).
+src-tauri/           the Tauri build, on mobile-core: commands.rs (thin #[tauri::command]
+                     wrappers, the same names and parameters), lib.rs (launch::headless, one
+                     managed Backend, events::start with an emit to the web view), pointer.rs.
+app/                 the libewe app: package + binary `ewe-mobile-next` (lib `ewe_mobile`) until the
+                     switch. app/demo/pictures.json: the mock's picture colours (data, kept out of
+                     the code the token lint reads).
+scripts/             (phase 0, mobile/ref) mock-shot.py, mock-shots.sh, vite.mock.config.js,
+                     side.py, measure.sh, scenes.md; (phase 1) shot.sh, shots.sh — the app's
+                     --shot scenes in a headless cage on a private bus, LIBEWE_SCHEME pinned.
+```
+
+## Architecture (phase 1)
+
+### The module map (`app/src`)
+
+```
+main.rs        mobile_core::launch::headless first (one JSON line, exit 0, no window, no single
+               instance, no theme — before anything else); tiny-skia unless ICED_BACKEND says
+               otherwise; ewe::app::run::<Mobile> (single instance org.ewe.ewe_mobile_next with the
+               arguments handed over, the live theme)
+app.rs         Mobile (the App): Cx + Pages + Launch + the event Feed; Message; update (then
+               store::follow and the page's follow: App.svelte's effects); view (the rail; the
+               call and away banners; the boot states, the welcome, "X is turned off", or the
+               page; the page's dialog/sheet; the toasts; the window-wide drop area; the root
+               sized for --shot-width/height); Ctrl+1…9 (the n-th page the rail shows);
+               window_closed → api.shutdown(); App::ID "ewe-mobile-next", title "ewe Mobile",
+               1040 × 700, no minimum, not remembered
+cx.rs          Cx, what every page shares: api, demo, clock (format::Clock: the zone and the
+               locale; the demo's are Tbilisi and en-US), store, toasts (+ said, for tests),
+               tier, shown (which showing of the page on screen this is); toast/toast_with/fail
+               (toast.svelte.js: 4 s, 8 s for a warning, an error or an action); after(d, msg)
+store/mod.rs   Store (state.svelte.js `app`): boot, installed, running, me, devices, device_id,
+               route, now, call + one part per area; view's getters (device, usable, can,
+               supports, paired, contact, name_of, title_of, unread, alerts, app_icon);
+               reset_device; StoreMsg (one variant per area); load_device (loadDevice); follow
+               (App.svelte's three effects: the welcome/Phone route, the device key → reset +
+               contacts + apps, usable → loadDevice)
+store/devices  refreshDevices (numbered), devicesSoon (200 ms), boot() as a state machine (first
+               look → daemon_start → up to ten looks 400 ms apart), chooseDevice (the remembered
+               one: $XDG_STATE_HOME/ewe-mobile-next/device.json, never in the demo),
+               selectDevice, pairing, lookAgain
+store/notes    notifications: load (numbered, icons decoded in the job), soon (150 ms), dismiss,
+               dismiss all, replied (the toast)
+store/talk     threads, messages, contacts, photos: load, ingest, settle, openThread/askThread
+               (+ the 8 s give-up), needPhoto; the events' arms (message, threadRemoved,
+               threadLoaded, attachment); the talk slice adds the rest
+store/media    the phone's player: load (numbered, the art decoded square, small and large),
+               soon (120 ms), mediaDo (PlayPause answers at once), position
+store/files    storage: load, open (busy-guarded), Send files… (the picker in the back end),
+               files dropped on the window (offered, then share_files), received, storage events
+store/screen   apps (icons decoded), appsSoon (300 ms), the launcher setting, the clipboard both
+               ways (numbered; a switch flipped meanwhile stands), the keyboard, keyEcho
+store/events   onEvent: one arm per kind into its area; `mine` (the phone in use) gates the
+               per-device ones; the call banner's 45 s / 12 s
+pages/mod.rs   Route (the ten public ids, PAGES order, label, Lucide glyph, needs), the registry
+               macro: Pages, PageMsg, Layers (sheet + dialog), open/follow/update/view/layers/
+               scene/reset/subscription, demo/demo_scene; visible() (App.svelte's `pages`)
+pages/*.rs     one module per page — devices, phone, notifications at parity; messages,
+               contacts, media, files, screen, apps, remote placeholders for the slices
+parts.rs       the page grammar: page (`.scroll > .page`, `--wide`), header
+               (`.ewe-headerbar--page`), group (`.group`: the overline section, its action, its
+               lead glyph; `.first` after a header), section, well (`.ewe-list`: rows 2 px apart,
+               padding inside the 1 px edge), Row (`.ewe-row--tall`: icon/tile/any lead, title,
+               desc lines, trail, strong, one_line, selected, dim, top, on_press), trail_text,
+               note, empty, center, picture (a decoded Pic, contained), glyph_box, placeholder
+grid.rs        fill (`repeat(auto-fill, minmax(..))`: the Do tiles) and fit (`auto-fit`: the two
+               columns), laid out at the width they get (iced's responsive)
+rail.rs        the rail: brand, the plate (the phone in use, its state's dot, Devices), the
+               visible pages with their counts (solid accent badges; on the icon's corner when
+               narrow), the version; the icon rail at ≤ 720 px with tooltips; Up/Down move and go
+style.rs       the app's own looks from tokens (plate, plate glyph, status dot, hero glyph, tile,
+               card icon, pairkey, step dot, placeholder, apphead none, banner, edge)
+format.rs      format.js: when, clock (ICU4X: the locale's 12/24 h, "Nov 17", "Thu"),
+               number_key, initials, snippet, duration, battery/signal/device glyphs, base_name;
+               the demo's held clock (2026-12-13 10:30 Tbilisi)
+pic.rs         `data:` URLs → pictures, decoded (and scaled, or cut square) in the job that read
+               them; an SVG (the demo's) stays a vector
+icons.rs       icons.js' names → Lucide names, each tested to be the codepoint the page drew
+demo.rs        Demo (devmock.js' answers as a Fake; its query per scene, `pre` changes, `wrap`s,
+               HANG and fail), the scenes (scene_start: the page 600 ms before the steps; scene:
+               the clicks, typing and events), base/page_of, scroll_end
+launch.rs      Launch: --page, --shot, --shot-width/height
+trace.rs       start-up marks (EWE_APPS_TRACE=1): main, window, painted
+```
+
+### The Message tree
+
+```rust
+Message::Go(Route) | Nth(usize) | OpenThread(i64)     // the rail, buttons, Ctrl+1…9, Phone's thread rows
+Message::Page(PageMsg)                                 // PageMsg::<Page>(<page>::Msg) — one variant per page
+Message::Store(StoreMsg)                               // StoreMsg::<Area>(<area>::Msg) — answers and actions of the reading
+Message::Kdc(Value)                                    // a daemon event (the Feed subscription)
+Message::Toast(ToastEvent) | Activated(Box<Launch>) | Tick | CallOver(u64) | HideCall
+Message::Boot | LookAgain | Shot | Painted | Nothing
+```
+
+### What makes it sturdy (the review's lessons, built in)
+
+- **Nothing blocks the UI thread.** Every back-end call is a `Task` over `mobile_core::api::Api`
+  (D-Bus, adb, scrcpy, sshfs, the portal); pictures are decoded in the job that read them; the
+  headless verbs run before the window on mobile-core's own runtime.
+- **Every answer is tagged.** A per-device read carries the device it asked for (a phone chosen
+  meanwhile drops it) and, where it may be asked again before it answers, a sequence number (an
+  older answer never overwrites a newer one): devices, notifications, threads, contacts, media,
+  apps, the clipboard. A page's own answers carry `cx.shown` — a page shown again starts from
+  `State::default()` and a late answer of the earlier showing lands nowhere.
+- **Re-picking the value shown sends nothing** (a feature switch, the clipboard switch); **busy
+  guards** on actions (Browse its files while mounting, Send files…, a reply, rename, Look again,
+  the tiles' acts).
+- **Child processes**: scrcpy windows are the Backend's (reaped as in 0.2.x; they outlive the
+  window as they always did); the window closing runs `Backend::shutdown` (adb kill-server only for
+  a server this process started and only when no scrcpy of ours runs) — `App::window_closed`.
+- **Never the real phone in tests or shots**: the demo is devmock.js as a Fake; shots and
+  measurements run on a private bus with `EWE_MOBILE_NO_DAEMON=1`, the stand-in tools first on PATH.
+
+## How to add a page (what a phase-2 slice does)
+
+Every page is registered already (`app/src/pages/mod.rs`); a slice replaces its placeholder file(s)
+`app/src/pages/<id>.rs` and fills its store area `app/src/store/<area>.rs`, and touches no other
+shared file. A page module has:
+
+```rust
+#[derive(Default)] pub struct State { … }               // the Svelte component's own variables
+#[derive(Debug, Clone)] pub enum Msg { … }
+fn m(msg: Msg) -> Message { Message::Page(PageMsg::<Page>(msg)) }
+pub fn open(st, cx) -> Task<Message>          // onMount: its own reads; runs every time it is shown
+pub fn follow(st, cx) -> Task<Message>        // after EVERY update: its $effects (keyed on strings)
+pub fn update(st, cx, msg) -> Task<Message>
+pub fn view<'a>(st, cx) -> Element<'a, Message>          // parts::page(wide, blocks)
+pub fn layers<'a>(st, cx) -> Layers<'a>       // its Sheet and Dialog (libewe's), or Layers::default()
+pub fn subscription(st, cx) -> Subscription<Message>     // timers while shown (Media's position)
+pub fn scene(st, cx, scene) -> Task<Message>  // --shot=<scene>: what mock-shots.sh clicked/typed
+pub fn demo(d: &Demo, cmd, args) -> Option<Result<Value, String>>   // devmock.js' answers it owns
+pub fn demo_scene(d: &mut Demo, scene)        // a scene's changes to them (d.extra["…"] = …)
+```
+
+- **Back end**: never call mobile-core from `update`/`view`. `let api = cx.api.clone();
+  Task::perform(async move { api.<command>(…).await }, move |r| m(Msg::…{ device, seq, r }))` —
+  every method of `mobile_core::api::Api` is an api.js command with the same name and argument
+  object (`api.notification_reply(device, reply_id, text)` sends `{ device, replyId, text }`).
+  Tag the answer: the device (`cx.device_id()` when asked; drop it when `cx.store.device_id`
+  differs), a sequence number when it can be asked again, `cx.shown` when it belongs to the page.
+- **The reading** (state.svelte.js) is `cx.store`; the shared parts are already there: the
+  device (`store.device()`, `usable()`, `can(&[..])`, `supports(..)`), names (`contact`,
+  `name_of`, `title_of`), counts, `app_icon(package)`, `store.talk` (threads, messages, contacts,
+  photos), `store.media.now`, `store.files.storage` / `received`, `store.screen` (apps, adb,
+  windows, clip, keyboard, key_acks, launcher_apps). Your area's file (`store/<area>.rs`) has a
+  doc comment listing what it holds and what the slice adds; add its `Msg` variants and functions
+  there. Toasts: `cx.toast(words, Said::…)`, `cx.fail(&e, "fallback")` — the words verbatim.
+- **The page**: `parts::page(wide, vec![parts::header(title, subtitle, action), parts::group("…")
+  .first(true).action(..).rows(vec![row_of("…").tile("…").desc("…").trail(..).view()]).view(), …])`;
+  `parts::empty(glyph, title, desc, action, compact)`, `parts::note(..)`, `parts::center(..)`,
+  `parts::picture(pic, side, radius, fallback)`; Phone's `pages::phone::face(cx, address, group)` is
+  Avatar.svelte. Grids: `grid::fill` / `grid::fit`. Sizes and colours from tokens only (`cargo ewe
+  lint`); a look no part has goes in your page file as a `Container::custom` / `Button::custom`
+  from tokens (style.rs is shared: add to it only at the merge). Icons: Lucide names
+  (`crate::icons::lucide("<icons.js name>")` maps the page's).
+- **Pure logic** (remote.js, apps.js, watch.js, format.js' talk part) goes in your page's module
+  or a new file of yours (`pages/<id>/…` or `store/<area>/…`), tested against the old
+  `tests/*.test.js` cases.
+- **Scenes**: implement every scene of yours in `scripts/scenes.md` (exact names) in
+  `demo.rs`-style: a scene's query and `pre` in your `demo_scene` (the demo has `scene`, `adb`,
+  `clip`, `stock`, `mirror`, `nosshfs`, `hang(cmd)`, `fail(cmd, words)`, `wraps`, `extra`), its
+  clicks and typing in your `scene`; the data is devmock.js'. `PATH=$PWD/tests/fakebin:$PATH
+  scripts/shots.sh target/debug/ewe-mobile-next <dir> <scene…>` shoots them (both themes,
+  `-w<W>`), `python3 -I scripts/side.py <dir> <scene-theme…>` puts them beside the references
+  (`<dir>/ref`). Look at every pair.
+- **Tests**: a new `app/tests/<slice>.rs` with `mod common;` (`Tap::new(Demo::for_scene(..))`,
+  `started(&tap, &core, &mut run)`, `run.send(..)`, `run.settle(..)`, `tap.names()`, `tap.of(cmd)`,
+  `tap.hang(cmd)`, `tap.offered`): what each control asks of the back end, in order, with its
+  argument object; that opening your pages writes nothing; the view's words
+  (`ewe::test::app(&a, &core).has_text(..)`). The Runner's clock is paused: timers pass at once.
+- **Checks** before every commit: `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D
+  warnings`, `cargo test --workspace`, `cargo-ewe ewe lint` in `app/`
+  (`~/Projects/ewe/libewe/target/debug/cargo-ewe`), and `cargo check` in `src-tauri` if you
+  touched mobile-core.
+
+## Phase 2: the split
+
+Base: `feat/mobile-libewe` (see Status for the SHA). Each slice branches off it (`mobile/<slice>` in
+its own worktree `.wt/mobile-<slice>`), touches only its files, and commits locally. The shared API
+(`parts::*`, `Cx`, `Store`'s shared getters, the registry, `PageMsg`, `StoreMsg`, `Demo`'s fields,
+`tests/common`) changes only additively; anything else a slice needs goes in its own files or the
+lead's merge.
+
+| slice | pages (`app/src/pages/`) | store (`app/src/store/`) | back-end calls (api.js names) | scenes (scenes.md) |
+|---|---|---|---|---|
+| **talk** | `messages.rs` (Messages.svelte + Composer.svelte; NewMessage.svelte as its sheet or dialog — `layers`), `contacts.rs` (Contacts.svelte) | `talk.rs`: sendMessage + `pending` (sending → unconfirmed after 30 s, failed, retry, drop), startMessage/`compose`, loadEarlier (MORE = 60), closeThread, openAttachment + `on_attachment` (`wanted`), syncContacts, copyText | conversations, conversation_load, send_message, attachment_fetch, contacts, contact_photo, contacts_sync, dial, open_file, open_link | `messages*`, `contacts*` (+ `-w700`, `-w560`, `-w820`; `messages-new-w560`) |
+| **files + media** | `media.rs` (Media.svelte), `files.rs` (Files.svelte) + the window's drop veil ("Drop to send to {phone}": `files::veil`, drawn over the pane while files are dragged — the drop itself is wired: `store::files::Msg::Dropped`) | `media.rs`: mediaSet (volume, position, player), watchHere (+ watch.js' words), the position ticking; `files.rs`: closeStorage, sendText, sendFiles from the page, dial | media, media_action, media_set, watch_here, storage_state, storage_open, storage_close, share_files (+ `api.offer`), share_pick, share_text, open_file | `media*`, `files*` (+ widths) |
+| **screen + apps** | `screen.rs` (Screen.svelte), `apps.rs` (Apps.svelte), `remote.rs` (Remote.svelte + remote.js) | `screen.rs`: loadAdb, pairAdb, connectAdb, offerTools, loadWindows (+ its poll while Screen/Apps show), startScreen, stopWindow, openApp, refreshApps, loadScrcpyApps, setLauncherApps, the Screen options (`$XDG_STATE_HOME/<app id>/screen.json`, was localStorage `ewe-mobile.screen`) | adb_status, adb_services, adb_pair, adb_connect, tools_offer, screen_start, window_stop, windows_state, apps, apps_refresh, apps_scrcpy, app_open, launcher_setting, set_launcher_setting, clipboard_allow, key_send, text_send, keyboard_state, pointer_move, pointer_do | `screen*`, `apps*`, `remote*` (+ widths) |
+
+Shared by all three (append-only): `app/tests/<slice>.rs` (new), `app/src/format.rs` (functions
+added at its end), `app/demo/` (new data files). Nothing else outside your files — not app.rs,
+cx.rs, parts.rs, rail.rs, style.rs, grid.rs, demo.rs' shared fields, pages/mod.rs, store/mod.rs,
+store/events.rs, shots.sh.
+
+What to watch, per slice:
+
+- **talk**: the thread list and the address book can be thousands long — libewe's `virtual_list`,
+  not a Column; photos are asked when a face is on screen (`needPhoto`; `pages::phone::need_photos`
+  is the pattern) and decoded square in the job. `settle()` matches a sent message by body, people
+  and the phone's own clock (`after`), never by the local clock. The thread opens at its end and
+  "Show earlier messages" keeps the reader's place. Words to port from format.js: `dayLabel`
+  (Today · Yesterday · Monday, 17 November — ICU `MDE::long`/`YMDE::long`), `smsParts` (GSM-7 vs
+  UCS-2: "Sends as 2 messages"), `linkify`, `kindWord`, `isNumber`; keep their node tests as Rust
+  cases. Georgian sorts last in Contacts (`localeCompare`), initials never upper-case Georgian. The
+  composer grows (textarea); Enter sends, Shift+Enter breaks. The split tiers (820: one pane; 700:
+  two panes with the icon rail; 560: one pane) are by the window's width. Risk: the attachment
+  event matches the uid by name or file name; one wanted at a time opens.
+- **files + media**: the position moves while playing — a subscription on the Media page only
+  (`media::position(cx, now)`), never a per-frame message; the volume slider holds its value until
+  the phone's report (Settings' `SliderHold`); picking the player shown sends nothing; Watch here is
+  long ("Finding the video…" / "Opening the screen…" while it runs, one at a time) and its answer is
+  the `--watch-here` JSON → watch.js' words. The drop veil needs a "system drag is over the window"
+  state — libewe's `drag_area` reports drops, not hover (ask the lead / libewe if it is missing).
+  `sshfs` missing: "Browsing needs sshfs", Open disabled. Received files open with `open_file`
+  (reveal: ewe Files `--select`). Never run real sshfs/xdg-open in tests (the Tap).
+- **screen + apps**: never real adb/scrcpy anywhere but the owner's desktop — tests on the Tap,
+  shots on the demo, scripts with `tests/fakebin` first on PATH (`tests/smoke.sh`'s `--adb-status`
+  started a real adb server once in this phase: run it with `PATH=tests/fakebin:$PATH`). The
+  mirror's scrcpy is the Backend's child (reaped; outlives the window); `windows_state` is polled
+  while Screen/Apps show (0.2.x: after starts and stops — keep its timing). The Remote touchpad:
+  pointer capture, hold-to-drag, the wheel's 500-per-page rule, key names → KDE Connect's specials
+  (remote.js: port it with its tests); typing gets `keyEcho` acknowledgements (`key_acks`) and "didn't
+  take that" after none. The pairing code field (six digits), Wireless debugging's four steps, the
+  apps grid (search, hide system apps, a ⋯ `menu_at` per app, letter tiles for scrcpy's list), the
+  launcher switch. The Apps page's ⋯ menu floats under its button (see Known differences: the
+  reference's lies in the row).
+
 ## The contract inventory (who calls ewe Mobile, what it reads, writes and runs)
 
 Checked 2026-12-13 (phase 0) against `feat/feature-rich` + the plan (`649c9f1`: `src/`,
