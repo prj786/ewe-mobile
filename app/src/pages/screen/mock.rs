@@ -93,7 +93,7 @@ fn adb_status(d: &Demo) -> Value {
 /// The slice's answers (`None`: the demo's own, or another page's).
 pub fn answer(d: &Demo, cmd: &str, a: &Value) -> Option<Result<Value, String>> {
     let v = match cmd {
-        "adb_status" => adb_status(d),
+        "adb_status" | "adb_look" => adb_status(d),
         "adb_services" => adb_status(d)["services"].clone(),
         "adb_pair" => {
             if a["code"] != "123456" {

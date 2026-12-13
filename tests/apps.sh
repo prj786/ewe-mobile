@@ -49,6 +49,20 @@ printf '[{"address":"0x5a5a09","class":"ewe-mobile-screen","title":"Other phone"
 export FAKE_HYPR_CLIENTS="$work/clients-none.json"
 export EWE_MOBILE_TEST_BUS=private EWE_MOBILE_FIXTURE="$repo/tests/fixtures/c1-apps.json" EWE_MOBILE_TRIGGER_LOG="$work/trigger.log"
 export EWE_MOBILE_NO_DAEMON=1
+# adb's server: a look asks whether one listens (ANDROID_ADB_SERVER_PORT, as
+# adb reads it) before it runs adb at all — a stand-in listener says "up"
+# (the fake phone is connected); the port it took is in $work/adb-port
+python3 -I -c '
+import socket, sys
+s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen(16)
+open(sys.argv[1], "w").write(str(s.getsockname()[1]))
+while True:
+    c, _ = s.accept(); c.close()
+' "$work/adb-port" &
+adb_server=$!
+trap 'kill $adb_server 2>/dev/null; rm -rf "$work"' EXIT
+for _ in $(seq 1 50); do [ -s "$work/adb-port" ] && break; sleep 0.1; done
+export ANDROID_ADB_SERVER_PORT="$(cat "$work/adb-port")"
 
 fail=0
 ok()  { echo "ok    $1"; }
@@ -84,7 +98,9 @@ verbs() {
   python3 "$repo/tests/standin-daemon.py" "$EWE_MOBILE_FIXTURE" "$EWE_MOBILE_TRIGGER_LOG" > "$work/standin.log" 2>&1 &
   local pid=$!
   for _ in $(seq 1 50); do grep -q "stand-in up" "$work/standin.log" 2>/dev/null && break; sleep 0.1; done
-  # a status probe first: it only looks (no grant, C9)
+  # a status probe first: it only looks (no grant, C9) — and with no adb
+  # server running it runs no adb at all (a look never starts one)
+  ANDROID_ADB_SERVER_PORT=1 FAKE_ADB_LOG="$work/adb-down.log" "$bin" --adb-status > "$work/adb-down.json"
   FAKE_ADB_LOG="$work/adb-status.log" "$bin" --adb-status > "$work/adb-status.json"
   "$bin" --apps                              > "$work/apps.json"
   "$bin" --open-app com.whatsapp --phone     > "$work/open-phone.json"
@@ -143,6 +159,9 @@ s="$XDG_DATA_HOME/applications/ewe-mobile-screen.desktop"
 [ "$(json 'v["ok"] and v["tools"]["adb"] and v["tools"]["scrcpy"] and v["paired"] and v["connected"] and "FAKE0001" in v["serial"]' < "$work/adb-status.json")" = True ] \
   && ok "--adb-status: tools, paired, connected, the serial" || bad "--adb-status: $(cat "$work/adb-status.json")"
 ! grep -q "shell" "$work/adb-status.log" && ok "--adb-status only looks: nothing run on the phone, no grant" || bad "--adb-status ran: $(grep shell "$work/adb-status.log")"
+[ ! -s "$work/adb-down.log" ] && [ "$(json 'v["ok"] and not v["connected"] and v["server"] is False' < "$work/adb-down.json")" = True ] \
+  && ok "--adb-status with no adb server: no adb run (none started), not connected" || bad "--adb-status, no server: $(cat "$work/adb-down.log") $(cat "$work/adb-down.json")"
+! cat "$work"/adb*.log 2>/dev/null | grep -q "start-server" && ok "no verb started adb's server (one was running)" || bad "start-server run: $(grep -l start-server "$work"/adb*.log)"
 [ "$(json 'v["ok"] and v["where"]=="phone" and v["window"] is None' < "$work/open-phone.json")" = True ] && ok "--open-app --phone: went to the phone" || bad "--open-app --phone: $(cat "$work/open-phone.json")"
 grep -qx "com.whatsapp" "$work/trigger.log" && ok "… and the daemon got triggerCommand(com.whatsapp)" || bad "no triggerCommand: $(cat "$work/trigger.log" 2>&1)"
 [ "$(json 'v["ok"] is False and v["error"]=="unknown-app"' < "$work/open-unknown.json")" = True ] && ok "--open-app of an app the phone lacks: unknown-app" || bad "$(cat "$work/open-unknown.json")"

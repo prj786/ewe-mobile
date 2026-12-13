@@ -150,7 +150,7 @@ pub async fn media_set(b: B<'_>, device: String, what: String, value: Json) -> R
 }
 #[tauri::command]
 pub async fn watch_here(b: B<'_>, device: String) -> Result<Json, String> {
-    watch::watch_here(&b.link, &b.windows, device).await
+    watch::watch_here(&b.link, &b.windows, &b.server, device).await
 }
 
 // ── sharing, finding, the clipboard ─────────────────────────────────────────
@@ -307,12 +307,12 @@ pub async fn adb_services() -> Result<Vec<adb::Service>, String> {
     screen::adb_services().await
 }
 #[tauri::command]
-pub async fn adb_pair(host: String, port: u16, code: String) -> Result<String, String> {
-    screen::adb_pair(host, port, code).await
+pub async fn adb_pair(b: B<'_>, host: String, port: u16, code: String) -> Result<String, String> {
+    screen::adb_pair(&b.server, host, port, code).await
 }
 #[tauri::command]
-pub async fn adb_connect(host: String, port: u16) -> Result<(), String> {
-    screen::adb_connect(host, port).await
+pub async fn adb_connect(b: B<'_>, host: String, port: u16) -> Result<(), String> {
+    screen::adb_connect(&b.server, host, port).await
 }
 #[tauri::command]
 pub async fn tools_offer() -> bool {
@@ -324,7 +324,7 @@ pub async fn screen_start(
     device: String,
     opts: adb::ScreenOpts,
 ) -> Result<String, String> {
-    screen::screen_start(&b.link, &b.windows, device, opts).await
+    screen::screen_start(&b.link, &b.windows, &b.server, device, opts).await
 }
 #[tauri::command]
 pub async fn window_stop(b: B<'_>, class: String, serial: Option<String>) -> Result<bool, String> {

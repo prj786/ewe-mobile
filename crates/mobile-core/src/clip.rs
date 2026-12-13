@@ -14,7 +14,10 @@
 //!   grant that, over the debugging link: `pm grant … READ_LOGS` and
 //!   `appops set … SYSTEM_ALERT_WINDOW allow`, then the C1 trigger
 //!   `ewe:clipboard` so the app starts watching. The state is checked first
-//!   (`dumpsys package`, `appops get`), so the grant is done once. Never
+//!   (`dumpsys package`, `appops get`), so the grant is done once. A look
+//!   (`clipboard_state`: the Phone and Screen pages) never grants, never
+//!   tells the app and never starts adb's server — the grant is the row's
+//!   Allow (`clipboard_allow`) or a verb that opened the link. Never
 //!   `am force-stop` (Android would switch the app's accessibility service
 //!   off).
 //! - While the screen is mirrored, scrcpy carries the clipboard both ways on
@@ -164,11 +167,26 @@ fn failed(e: String) -> Json {
     json!({ "state": "error", "app": "", "fresh": false, "error": e })
 }
 
-/// Look over the link, grant what is missing (always, with `force`), look
-/// again, and tell the app when something was granted just now. The answer
-/// is the page's `phoneToPc`:
-/// `{ state: granted | missing | no-app | error, app, fresh, error }`.
-pub async fn ensure(bus: Option<&Bus>, dev_id: &str, serial: &str, force: bool) -> Json {
+/// What a look over the link may do about the grant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ask {
+    /// Look only: the phone is asked, never changed (a page's look).
+    Look,
+    /// Grant what is missing (a verb that opened the link: `--apps`,
+    /// `--screen`, `--open-app`, a mirror the window opened).
+    Missing,
+    /// Grant even when the phone says it has it (the row's Allow / Try
+    /// again).
+    Force,
+}
+
+/// Look over the link, grant what is missing (always, with `Force`; never,
+/// with `Look`), look again, and tell the app when something was granted
+/// just now. The answer is the page's `phoneToPc`:
+/// `{ state: granted | missing | no-app | error, app, fresh, error }` — a
+/// look that found it missing says so with no error (nothing was tried).
+pub async fn ensure(bus: Option<&Bus>, dev_id: &str, serial: &str, ask: Ask) -> Json {
+    let force = ask == Ask::Force;
     let before = match phone_state(serial).await {
         Ok(s) => s,
         Err(e) => return failed(e),
@@ -179,6 +197,9 @@ pub async fn ensure(bus: Option<&Bus>, dev_id: &str, serial: &str, force: bool) 
     }
     let mut fresh = false;
     for (id, ok) in &before {
+        if ask == Ask::Look {
+            break;
+        }
         if force || !ok {
             if let Err(e) = grant(serial, id).await {
                 return failed(e);
@@ -212,14 +233,14 @@ pub async fn ensure(bus: Option<&Bus>, dev_id: &str, serial: &str, force: bool) 
         "state": if ok { "granted" } else { "missing" },
         "app": app,
         "fresh": fresh && ok,
-        "error": if ok { "" } else { "The phone didn’t take the permission. Is ewe Mobile for Android up to date?" },
+        "error": if ok || !fresh { "" } else { "The phone didn’t take the permission. Is ewe Mobile for Android up to date?" },
     })
 }
 
 /// `ensure`, within `BUDGET`: a look that takes longer is an error the page
 /// can offer to try again.
-pub async fn ensure_within(bus: Option<&Bus>, dev_id: &str, serial: &str, force: bool) -> Json {
-    match tokio::time::timeout(BUDGET, ensure(bus, dev_id, serial, force)).await {
+pub async fn ensure_within(bus: Option<&Bus>, dev_id: &str, serial: &str, ask: Ask) -> Json {
+    match tokio::time::timeout(BUDGET, ensure(bus, dev_id, serial, ask)).await {
         Ok(v) => v,
         Err(_) => {
             failed("The phone took too long to answer over the debugging link. Try again.".into())
@@ -235,7 +256,7 @@ pub async fn ensure_once(bus: &Bus, dev_id: &str, serial: &str) {
     if memo_read(dev_id).is_some_and(|m| memo_current(&m, apps::now_ms())) {
         return;
     }
-    let _ = ensure_within(Some(bus), dev_id, serial, false).await;
+    let _ = ensure_within(Some(bus), dev_id, serial, Ask::Missing).await;
 }
 
 // ── here → phone: the plugin's auto-share ───────────────────────────────────
@@ -413,20 +434,26 @@ pub fn write_autoshare(path: &Path, on: bool) -> Result<(), String> {
 
 // ── the window's commands ───────────────────────────────────────────────────
 
-/// The adb serial of this phone when the link is up (the server started
-/// through `Server`, so the window stops it again on its way out).
-async fn link_up(server: &adb::Server, name: &str) -> Option<String> {
+/// The adb serial of this phone when the link is up. A look never starts
+/// adb's server; the Allow does (through `Server`, so the window stops it
+/// again on its way out).
+async fn link_up(server: Option<&adb::Server>, name: &str) -> Option<String> {
     adb::tools().adb?;
-    server.ensure().await;
-    let st = adb::status(name).await;
+    let st = match server {
+        Some(s) => {
+            s.ensure().await;
+            adb::status(name).await
+        }
+        None => adb::status_passive(name).await,
+    };
     (st["connected"] == true).then(|| st["serial"].as_str().unwrap_or("").to_string())
 }
 
 async fn state(
     link: &Link,
-    server: &adb::Server,
+    server: Option<&adb::Server>,
     device: &str,
-    force: bool,
+    ask: Ask,
 ) -> Result<Json, String> {
     let bus = link.bus().await?;
     let name = kdc::devices_of(bus)
@@ -437,7 +464,7 @@ async fn state(
         .unwrap_or_default();
     let here = pc_to_phone(bus, device).await;
     let phone = match link_up(server, &name).await {
-        Some(serial) => ensure_within(Some(bus), device, &serial, force).await,
+        Some(serial) => ensure_within(Some(bus), device, &serial, ask).await,
         None => {
             // the link is down: what the last look found, if it was granted
             let m = memo_read(device);
@@ -454,23 +481,25 @@ async fn state(
     Ok(json!({ "pcToPhone": here, "phoneToPc": phone }))
 }
 
-/// Both directions; with the link up, phone → here is granted on the way
-/// when it is missing.
+/// Both directions, looked at: nothing is granted, the app is not told,
+/// adb's server is not started (the Phone and Screen pages ask this as they
+/// open).
 pub async fn clipboard_state(
     link: &Link,
-    server: &adb::Server,
+    _server: &adb::Server,
     device: String,
 ) -> Result<Json, String> {
-    state(link, server, &device, false).await
+    state(link, None, &device, Ask::Look).await
 }
 
-/// "Allow again": grant even when the phone says it has it, and tell the app.
+/// Allow (again): grant even when the phone says it has it, and tell the
+/// app — the person pressed it.
 pub async fn clipboard_allow(
     link: &Link,
     server: &adb::Server,
     device: String,
 ) -> Result<Json, String> {
-    state(link, server, &device, true).await
+    state(link, Some(server), &device, Ask::Force).await
 }
 
 pub async fn clipboard_autoshare(link: &Link, device: String, on: bool) -> Result<(), String> {
@@ -632,25 +661,34 @@ mod tests {
 
             // phone → here: granted once over the link, the app told once
             let serial = "adb-FAKE0001-abcdef._adb-tls-connect._tcp";
-            let first = ensure(Some(&bus), "abc123", serial, false).await;
+            // a look grants nothing and tells nobody
+            let looked = ensure(Some(&bus), "abc123", serial, Ask::Look).await;
+            assert_eq!(looked["state"], "missing", "{looked}");
+            assert_eq!(looked["fresh"], false);
+            assert_eq!(looked["error"], "");
+            let adb_log = std::env::var("FAKE_ADB_LOG").unwrap();
+            let logged = std::fs::read_to_string(&adb_log).unwrap_or_default();
+            assert!(!logged.contains("pm grant"), "a look granted: {logged}");
+            assert!(!logged.contains("appops set"), "a look granted: {logged}");
+            assert!(!read_log().contains("ewe:clipboard"));
+            let first = ensure(Some(&bus), "abc123", serial, Ask::Missing).await;
             assert_eq!(first["state"], "granted", "{first}");
             assert_eq!(first["app"], "io.github.prj786.ewemobile.debug");
             assert_eq!(first["fresh"], true);
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
             assert_eq!(read_log().matches("ewe:clipboard\n").count(), 1);
             assert_eq!(memo_read("abc123").unwrap()["state"], "granted");
-            let again = ensure(Some(&bus), "abc123", serial, false).await;
+            let again = ensure(Some(&bus), "abc123", serial, Ask::Missing).await;
             assert_eq!(again["state"], "granted");
             assert_eq!(again["fresh"], false, "granted already: nothing done");
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
             assert_eq!(read_log().matches("ewe:clipboard\n").count(), 1);
             // "Allow again" grants and tells even so
-            let forced = ensure(Some(&bus), "abc123", serial, true).await;
+            let forced = ensure(Some(&bus), "abc123", serial, Ask::Force).await;
             assert_eq!(forced["fresh"], true);
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
             assert_eq!(read_log().matches("ewe:clipboard\n").count(), 2);
             // a verb with the grant on record asks the phone nothing
-            let adb_log = std::env::var("FAKE_ADB_LOG").unwrap();
             let before = std::fs::read_to_string(&adb_log)
                 .unwrap_or_default()
                 .lines()
@@ -667,7 +705,7 @@ mod tests {
             // the link dropped: an error to try again, never "no app", and
             // nothing written down
             std::env::set_var("FAKE_ADB_DROP", "1");
-            let dropped = ensure_within(Some(&bus), "abc123", serial, false).await;
+            let dropped = ensure_within(Some(&bus), "abc123", serial, Ask::Missing).await;
             std::env::remove_var("FAKE_ADB_DROP");
             assert_eq!(dropped["state"], "error", "{dropped}");
             assert_eq!(dropped["error"], adb::LINK_LOST);
@@ -676,7 +714,7 @@ mod tests {
             // a phone with no ewe Mobile for Android: said, and kept ten
             // minutes, so a verb pays no round trips meanwhile
             std::env::set_var("FAKE_ADB_NO_EWE", "1");
-            let none = ensure_within(Some(&bus), "abc123", serial, false).await;
+            let none = ensure_within(Some(&bus), "abc123", serial, Ask::Missing).await;
             std::env::remove_var("FAKE_ADB_NO_EWE");
             assert_eq!(none["state"], "no-app", "{none}");
             assert_eq!(memo_read("abc123").unwrap()["state"], "no-app");

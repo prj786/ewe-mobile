@@ -440,6 +440,9 @@ fn clipboard<'a>(cx: &'a Cx) -> Element<'a, Message> {
         )
     } else if there.state == "no-app" {
         "Needs ewe Mobile for Android on the phone; the stock KDE Connect app can’t.".into()
+    } else if there.state == "missing" && there.error.is_empty() {
+        // looked at, not allowed yet: a look grants nothing (the Allow does)
+        "Not allowed yet.".into()
     } else if there.state == "missing" || there.state == "error" {
         if there.error.is_empty() {
             "The phone didn’t take it.".into()
@@ -467,10 +470,15 @@ fn clipboard<'a>(cx: &'a Cx) -> Element<'a, Message> {
     } else if there.state == "granted" {
         second = second.trail(badge("On").tone(Tone::Success));
     } else if there.state == "missing" || there.state == "error" {
-        // the link was up when it was looked at: try it again (a link gone
-        // since reads as no-link)
+        // the link was up when it was looked at: allow it (or try again; a
+        // link gone since reads as no-link)
+        let words = if there.state == "missing" && there.error.is_empty() {
+            "Allow"
+        } else {
+            "Try again"
+        };
         second = second.trail(
-            button("Try again")
+            button(words)
                 .size(ControlSize::Sm)
                 .on_press(store(StoreMsg::Screen(screen::Msg::LoadClip(true)))),
         );
@@ -658,8 +666,13 @@ pub fn subscription(_st: &State, _cx: &Cx) -> Subscription<Message> {
     Subscription::none()
 }
 
-pub fn scene(_st: &mut State, _cx: &mut Cx, _scene: &str) -> Task<Message> {
-    Task::none()
+pub fn scene(_st: &mut State, _cx: &mut Cx, scene: &str) -> Task<Message> {
+    match scene {
+        // a look grants nothing now (lead decision, review 2): the row's
+        // Allow is pressed — what 0.2.x's look did on its way
+        "phone-clip-allowed" => Task::done(store(StoreMsg::Screen(screen::Msg::LoadClip(true)))),
+        _ => Task::none(),
+    }
 }
 
 pub fn demo(_d: &Demo, _cmd: &str, _args: &Value) -> Option<Result<Value, String>> {

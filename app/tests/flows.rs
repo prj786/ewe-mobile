@@ -17,7 +17,7 @@ use serde_json::json;
 /// What a page may ask on its own: reads of the daemon (none of them makes
 /// the phone do anything; `conversation_load` asks it to send messages to
 /// read, as opening a thread did). Everything else is an action.
-const READS: [&str; 17] = [
+const READS: [&str; 18] = [
     "status",
     "devices",
     "plugins",
@@ -32,6 +32,7 @@ const READS: [&str; 17] = [
     "apps",
     "launcher_setting",
     "adb_status",
+    "adb_look",
     "windows_state",
     "clipboard_state",
     "adb_services",

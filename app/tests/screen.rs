@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 /// anything a person did not ask for). `clipboard_state` is the one 0.2.x
 /// made on the way in with the link up: it allows the phone's clipboard
 /// when that is missing (C9), on the Phone page and the Screen page alike.
-const LOOKS: [&str; 14] = [
+const LOOKS: [&str; 15] = [
     "status",
     "devices",
     "notifications",
@@ -33,6 +33,7 @@ const LOOKS: [&str; 14] = [
     "apps",
     "launcher_setting",
     "adb_status",
+    "adb_look",
     "windows_state",
     "clipboard_state",
 ];
@@ -356,6 +357,51 @@ fn a_mirror_that_failed_is_said() {
     run.send(&mut a, &core, sto(store::Msg::LoadWindows));
     run.settle(&mut a, &core, SOON);
     assert_eq!(said(&a), "**Pixel 9** closed: ERROR: Device disconnected");
+}
+
+#[test]
+fn opening_screen_phone_and_media_grants_nothing_and_starts_no_server() {
+    // review 2 (lead decision): the clipboard's state is a look — the
+    // grant is the row's Allow — and only the Screen page's look may start
+    // adb's server (the back end starts one only when none runs: with the
+    // link up, none); Media and Apps look without one
+    let tap = Tap::new(Demo::for_scene("phone-clip-allowed", true));
+    let core = core();
+    let mut run = Runner::new();
+    let mut a = started(&tap, &core, &mut run);
+    for r in [
+        Route::Phone,
+        Route::Screen,
+        Route::Media,
+        Route::Apps,
+        Route::Phone,
+    ] {
+        run.send(&mut a, &core, Message::Go(r));
+        run.settle(&mut a, &core, SOON);
+    }
+    let names = tap.names();
+    assert!(names.iter().any(|n| n == "clipboard_state"), "{names:?}");
+    assert!(!names.iter().any(|n| n == "clipboard_allow"), "{names:?}");
+    // Media and Apps looked without starting a server
+    assert!(!tap.of("adb_look").is_empty());
+    assert_eq!(
+        tap.of("adb_status").len(),
+        1,
+        "only the Screen page's own look: {names:?}"
+    );
+    // missing, looked at: not allowed yet — the Allow grants
+    assert_eq!(a.cx.store.screen.clip.phone_to_pc.state, "missing");
+    assert!(has(&a, &core, "Not allowed yet."));
+    assert!(has(&a, &core, "Allow"));
+    tap.take();
+    run.send(
+        &mut a,
+        &core,
+        Message::Store(StoreMsg::Screen(store::Msg::LoadClip(true))),
+    );
+    run.settle(&mut a, &core, SOON);
+    assert_eq!(tap.of("clipboard_allow"), [json!({ "device": PIXEL })]);
+    assert_eq!(a.cx.store.screen.clip.phone_to_pc.state, "granted");
 }
 
 #[test]

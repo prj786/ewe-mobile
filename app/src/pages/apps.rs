@@ -98,7 +98,7 @@ pub fn search_id() -> Id {
 /// The look on the way in: the link and the windows (never the phone).
 fn look(st: &mut State, cx: &mut Cx) -> Task<Message> {
     st.looked_for = cx.device_id();
-    Task::batch([store::load_adb(cx), store::load_windows(cx)])
+    Task::batch([store::look_adb(cx), store::load_windows(cx)])
 }
 
 pub fn open(st: &mut State, cx: &mut Cx) -> Task<Message> {

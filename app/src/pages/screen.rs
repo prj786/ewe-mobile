@@ -206,7 +206,8 @@ pub fn open(st: &mut State, cx: &mut Cx) -> Task<Message> {
 /// The page's effects: the link looked at for the phone in use (one chosen
 /// while the page is open, or the first once the boot found it), and the
 /// phone's clipboard looked at — and allowed when missing — each time the
-/// link comes up (C9; `clipboard_state` grants on the way, as 0.2.x did).
+/// link comes up (C9; a look only — `clipboard_state` grants nothing: the
+/// row's Allow does, lead decision 2026-12-13).
 pub fn follow(st: &mut State, cx: &mut Cx) -> Task<Message> {
     let mut t = Vec::new();
     let device = cx.device_id();
@@ -647,6 +648,9 @@ fn the_link<'a>(
             "Allowed over this link: copy on the phone, paste here. The phone may ask once, “Allow access to all device logs?” — tap Allow.".to_string()
         } else if there.state == "no-app" {
             "Needs ewe Mobile for Android on the phone.".to_string()
+        } else if there.state == "missing" && there.error.is_empty() {
+            // looked at, not allowed yet: a look grants nothing
+            "Not allowed yet.".to_string()
         } else if there.state == "missing" || there.state == "error" {
             if there.error.is_empty() {
                 "The phone didn’t take it.".to_string()
@@ -668,8 +672,13 @@ fn the_link<'a>(
         } else if there.state == "granted" {
             r = r.trail(badge("Allowed").tone(Tone::Success));
         } else if link.connected && there.state != "no-app" {
+            let words = if there.state == "error" || !there.error.is_empty() {
+                "Try again"
+            } else {
+                "Allow"
+            };
             r = r.trail(
-                button("Try again")
+                button(words)
                     .size(ControlSize::Sm)
                     .on_press(m(Msg::AllowAgain)),
             );

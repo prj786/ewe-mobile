@@ -101,8 +101,9 @@ fn opening_media_and_files_writes_nothing() {
     run.settle(&mut a, &core, SOON);
     run.send(&mut a, &core, Message::Tick);
     run.settle(&mut a, &core, SOON);
-    assert_eq!(tap.names(), ["adb_status"]);
-    assert_eq!(tap.of("adb_status"), [json!({ "device": "mock_pixel" })]);
+    // (a look that starts no adb server: review 2)
+    assert_eq!(tap.names(), ["adb_look"]);
+    assert_eq!(tap.of("adb_look"), [json!({ "device": "mock_pixel" })]);
     tap.take();
     run.send(&mut a, &core, Message::Go(Route::Files));
     run.settle(&mut a, &core, SOON);
@@ -368,7 +369,7 @@ fn watch_here_needs_the_screen_link_for_anything_but_youtube() {
     run.settle(&mut a, &core, SOON);
     assert!(has(&a, &core, "Watch here"));
     // the link was asked once, never again for YouTube
-    assert!(tap.of("adb_status").is_empty());
+    assert!(tap.of("adb_look").is_empty());
     // out of reach: nothing to watch from
     let (_tap, a, _run, core) = on("media-away", Route::Media);
     assert!(has(&a, &core, "Nothing read yet"));

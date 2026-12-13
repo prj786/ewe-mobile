@@ -461,8 +461,13 @@ impl Api {
     pub async fn set_launcher_setting(&self, on: bool) -> Result<(), String> {
         self.done("set_launcher_setting", json!({ "on": on })).await
     }
+    /// The Screen page's look (starts adb's server when none runs).
     pub async fn adb_status(&self, device: &str) -> Result<Value, String> {
         self.call("adb_status", json!({ "device": device })).await
+    }
+    /// A look that never starts adb's server (Media, Apps).
+    pub async fn adb_look(&self, device: &str) -> Result<Value, String> {
+        self.call("adb_look", json!({ "device": device })).await
     }
     pub async fn adb_services(&self) -> Result<Vec<Value>, String> {
         self.call("adb_services", json!({})).await
@@ -570,7 +575,7 @@ async fn real(b: &Backend, cmd: &str, a: Value) -> Result<Value, String> {
         "media" => to(kdc::media(l, dev()?).await?),
         "media_action" => to(kdc::media_action(l, dev()?, arg(&a, "action")?).await?),
         "media_set" => to(kdc::media_set(l, dev()?, arg(&a, "what")?, arg(&a, "value")?).await?),
-        "watch_here" => to(watch::watch_here(l, &b.windows, dev()?).await?),
+        "watch_here" => to(watch::watch_here(l, &b.windows, &b.server, dev()?).await?),
         "share_files" => to(kdc::share_files(l, &b.offered, dev()?, arg(&a, "paths")?).await?),
         "share_pick" => match &b.picker {
             Some(p) => to(kdc::share_pick(l, p, dev()?).await?),
@@ -621,13 +626,22 @@ async fn real(b: &Backend, cmd: &str, a: Value) -> Result<Value, String> {
         "launcher_setting" => to(screen::launcher_setting().await),
         "set_launcher_setting" => to(screen::set_launcher_setting(l, arg(&a, "on")?).await?),
         "adb_status" => to(screen::adb_status(l, &b.server, dev()?).await?),
+        "adb_look" => to(screen::adb_look(l, dev()?).await?),
         "adb_services" => to(screen::adb_services().await?),
-        "adb_pair" => {
-            to(screen::adb_pair(arg(&a, "host")?, arg(&a, "port")?, arg(&a, "code")?).await?)
+        "adb_pair" => to(screen::adb_pair(
+            &b.server,
+            arg(&a, "host")?,
+            arg(&a, "port")?,
+            arg(&a, "code")?,
+        )
+        .await?),
+        "adb_connect" => {
+            to(screen::adb_connect(&b.server, arg(&a, "host")?, arg(&a, "port")?).await?)
         }
-        "adb_connect" => to(screen::adb_connect(arg(&a, "host")?, arg(&a, "port")?).await?),
         "tools_offer" => to(screen::tools_offer().await),
-        "screen_start" => to(screen::screen_start(l, &b.windows, dev()?, arg(&a, "opts")?).await?),
+        "screen_start" => {
+            to(screen::screen_start(l, &b.windows, &b.server, dev()?, arg(&a, "opts")?).await?)
+        }
         "window_stop" => {
             to(screen::window_stop(&b.windows, arg(&a, "class")?, arg(&a, "serial")?).await?)
         }

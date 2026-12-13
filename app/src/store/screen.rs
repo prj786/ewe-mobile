@@ -615,9 +615,22 @@ pub fn poll_adb(cx: &mut Cx) -> Task<Message> {
     load_adb(cx)
 }
 
-/// `loadAdb()`: what the debugging link is (tools, paired, connected,
-/// the phone's Wireless debugging services). A look only.
+/// `loadAdb()` on the Screen page, the page that sets the link up: what
+/// the debugging link is (tools, paired, connected, the phone's Wireless
+/// debugging services). The back end starts adb's server when none runs
+/// (Wireless debugging cannot be found without one) — nowhere else does a
+/// look ([`look_adb`]).
 pub fn load_adb(cx: &mut Cx) -> Task<Message> {
+    read_adb(cx, false)
+}
+
+/// `loadAdb()` anywhere but the Screen page (Media, Apps): is the link up?
+/// Never starts adb's server.
+pub fn look_adb(cx: &mut Cx) -> Task<Message> {
+    read_adb(cx, true)
+}
+
+fn read_adb(cx: &mut Cx, passive: bool) -> Task<Message> {
     let device = cx.device_id();
     if device.is_empty() {
         return Task::none();
@@ -627,13 +640,22 @@ pub fn load_adb(cx: &mut Cx) -> Task<Message> {
     cx.store.screen.adb_out = seq;
     let api = cx.api.clone();
     let d = device.clone();
-    Task::perform(async move { api.adb_status(&d).await }, move |r| {
-        m(Msg::AdbLoaded {
-            device: device.clone(),
-            seq,
-            r,
-        })
-    })
+    Task::perform(
+        async move {
+            if passive {
+                api.adb_look(&d).await
+            } else {
+                api.adb_status(&d).await
+            }
+        },
+        move |r| {
+            m(Msg::AdbLoaded {
+                device: device.clone(),
+                seq,
+                r,
+            })
+        },
+    )
 }
 
 /// `loadWindows()`: which scrcpy windows of ours are up, and which just

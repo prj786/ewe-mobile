@@ -631,6 +631,9 @@ impl Demo {
             json!({ "state": "no-app", "app": "", "fresh": false, "error": "" })
         } else if self.clip == "drop" {
             json!({ "state": "error", "app": "", "fresh": false, "error": "The debugging link dropped. Try again." })
+        } else if !again && !*granted {
+            // a look grants nothing: the row's Allow does
+            json!({ "state": "missing", "app": "io.github.prj786.ewemobile.debug", "fresh": false, "error": "" })
         } else {
             let fresh = again || !*granted;
             *granted = true;
@@ -851,7 +854,7 @@ impl Fake for Demo {
             "keyboard_state" => json!(false),
             "apps" => self.apps_answer(),
             "launcher_setting" => json!(true),
-            "adb_status" => {
+            "adb_status" | "adb_look" => {
                 json!({ "ok": true, "tools": { "adb": self.adb != "none", "scrcpy": self.adb != "none" },
                 "paired": self.adb == "paired" || self.adb == "connected", "connected": self.connected(),
                 "serial": if self.connected() { "adb-0A1B2C3D4E5F6G-AbCdEf._adb-tls-connect._tcp" } else { "" },

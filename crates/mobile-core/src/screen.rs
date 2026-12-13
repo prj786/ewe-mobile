@@ -423,6 +423,10 @@ pub async fn set_launcher_setting(link: &Link, on: bool) -> Result<(), String> {
 
 // ── the Screen page ─────────────────────────────────────────────────────────
 
+/// The Screen page's look at the link: the page that sets it up. With no
+/// adb server running one is started (and noted, so the window stops it on
+/// its way out) — Wireless debugging cannot be found without one; with one
+/// running nothing is started.
 pub async fn adb_status(link: &Link, server: &adb::Server, device: String) -> Result<Json, String> {
     let bus = link.bus().await?;
     server.ensure().await;
@@ -433,15 +437,33 @@ pub async fn adb_status(link: &Link, server: &adb::Server, device: String) -> Re
     Ok(adb::status(&name).await)
 }
 
+/// A look at the link that never starts adb's server (the Media and Apps
+/// pages: is the screen link up?).
+pub async fn adb_look(link: &Link, device: String) -> Result<Json, String> {
+    let bus = link.bus().await?;
+    let name = pick_device(bus, Some(&device))
+        .await
+        .map(|(_, n, _)| n)
+        .unwrap_or_default();
+    Ok(adb::status_passive(&name).await)
+}
+
 pub async fn adb_services() -> Result<Vec<adb::Service>, String> {
     adb::services().await
 }
 
-pub async fn adb_pair(host: String, port: u16, code: String) -> Result<String, String> {
+pub async fn adb_pair(
+    server: &adb::Server,
+    host: String,
+    port: u16,
+    code: String,
+) -> Result<String, String> {
+    server.ensure().await;
     adb::pair(&host, port, &code).await
 }
 
-pub async fn adb_connect(host: String, port: u16) -> Result<(), String> {
+pub async fn adb_connect(server: &adb::Server, host: String, port: u16) -> Result<(), String> {
+    server.ensure().await;
     adb::connect(&host, port).await
 }
 
@@ -455,11 +477,13 @@ pub async fn tools_offer() -> bool {
 pub async fn screen_start(
     link: &Link,
     windows: &Windows,
+    server: &adb::Server,
     device: String,
     opts: ScreenOpts,
 ) -> Result<String, String> {
     let bus = link.bus().await?;
     let (id, name, _) = pick_device(bus, Some(&device)).await.map_err(|(_, m)| m)?;
+    server.ensure().await;
     let serial = adb::serial_for(&name).await.map_err(|(_, m)| m)?;
     let (how, child) = show_mirror(&serial, &name, &opts, None)
         .await
@@ -524,12 +548,13 @@ async fn run(args: &[String]) -> Json {
         Err(e) => return err("no-device", &e),
     };
     if has("--adb-status") {
-        // a status probe only looks: it never changes the phone
+        // a status probe only looks: it never changes the phone and never
+        // starts adb's server
         let name = pick_device(&bus, device.as_deref())
             .await
             .map(|(_, n, _)| n)
             .unwrap_or_default();
-        return adb::status(&name).await;
+        return adb::status_passive(&name).await;
     }
     if has("--apps") {
         let (id, name, reachable) = match pick_device(&bus, device.as_deref()).await {
@@ -537,7 +562,8 @@ async fn run(args: &[String]) -> Json {
             Err((c, m)) => return err(&c, &m),
         };
         let (source, rows, updated) = apps::sync(&bus, &id, &name, reachable).await;
-        let serial = adb::serial_for(&name).await.ok();
+        // a list, not an action: the link as it is (no server started)
+        let serial = adb::serial_if_up(&name).await;
         let adb_ok = serial.is_some();
         if let Some(serial) = &serial {
             clip::ensure_once(&bus, &id, serial).await;

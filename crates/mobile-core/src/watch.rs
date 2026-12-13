@@ -680,6 +680,7 @@ pub async fn otherwise(o: Otherwise) -> Json {
 pub async fn watch_here(
     link: &Link,
     windows: &screen::Windows,
+    server: &crate::adb::Server,
     device: String,
 ) -> Result<Json, String> {
     let next = plan(link.bus().await?, Some(&device)).await;
@@ -690,7 +691,7 @@ pub async fn watch_here(
             otherwise: o,
         } => {
             let opts = crate::adb::ScreenOpts::default();
-            match screen::screen_start(link, windows, device, opts).await {
+            match screen::screen_start(link, windows, server, device, opts).await {
                 Ok(how) => Ok(json!({ "ok": true, "via": "screen", "mirror": how })),
                 Err(_) => Ok(otherwise(o).await),
             }

@@ -327,8 +327,60 @@ pub fn is_known(hosts: &[u8], guid: &str) -> bool {
 
 // ── the link, as a whole ────────────────────────────────────────────────────
 
-/// Everything the Screen page and `--adb-status` say: the tools, what mDNS
-/// sees, whether this computer is paired, which device is the phone.
+/// The port adb's server listens on (`ANDROID_ADB_SERVER_PORT`, as adb reads
+/// it; 5037).
+pub fn server_port() -> u16 {
+    std::env::var("ANDROID_ADB_SERVER_PORT")
+        .ok()
+        .and_then(|p| p.trim().parse().ok())
+        .unwrap_or(5037)
+}
+
+/// Is an adb server listening on `port` (this machine)? Asks nothing of it.
+pub async fn server_up_at(port: u16) -> bool {
+    let probe = tokio::net::TcpStream::connect(("127.0.0.1", port));
+    matches!(
+        tokio::time::timeout(Duration::from_millis(500), probe).await,
+        Ok(Ok(_))
+    )
+}
+
+/// Is adb's server running? Every adb command that talks to it (`devices`,
+/// `mdns services`) starts one when there is none — a look that must not
+/// leave a server behind asks this first.
+pub async fn server_up() -> bool {
+    server_up_at(server_port()).await
+}
+
+/// [`status`] that never starts adb's server (a look: the Media page, the
+/// Apps page, the clipboard's state, `--adb-status`). With no server
+/// running there is no link: the tools and whether adb has ever paired.
+pub async fn status_passive(phone_name: &str) -> Json {
+    if tools().adb.is_some() && !server_up().await {
+        return not_running();
+    }
+    status(phone_name).await
+}
+
+/// What a look says with adb's server down: no link, no services.
+fn not_running() -> Json {
+    let t = tools();
+    json!({
+        "ok": true,
+        "tools": tools_json(&t),
+        "paired": known_hosts().len() > 8,
+        "connected": false,
+        "serial": "",
+        "model": "",
+        "services": [],
+        "devices": [],
+        "server": false,
+    })
+}
+
+/// Everything the Screen page says: the tools, what mDNS sees, whether this
+/// computer is paired, which device is the phone. Talks to adb's server —
+/// which starts one when none runs: looks go through [`status_passive`].
 pub async fn status(phone_name: &str) -> Json {
     let t = tools();
     let mut v = json!({
@@ -377,6 +429,13 @@ pub async fn status(phone_name: &str) -> Json {
     v["services"] = serde_json::to_value(&services).unwrap_or(Json::Array(vec![]));
     v["devices"] = serde_json::to_value(&devices).unwrap_or(Json::Array(vec![]));
     v
+}
+
+/// The serial of the phone when the link is up, from a look that starts no
+/// server (`--apps`: a list, not an action). None: no link right now.
+pub async fn serial_if_up(phone_name: &str) -> Option<String> {
+    let st = status_passive(phone_name).await;
+    (st["connected"] == true).then(|| st["serial"].as_str().unwrap_or("").to_string())
 }
 
 /// The serial to hand scrcpy, or why there is none (a C3 error code).
@@ -475,8 +534,11 @@ impl Default for Server {
 }
 
 impl Server {
+    /// A server for an action (the mirror, an app opened here, pairing,
+    /// connecting, the clipboard's Allow): started — and noted, so the
+    /// window stops it on its way out — only when none is running.
     pub async fn ensure(&self) {
-        if tools().adb.is_none() {
+        if tools().adb.is_none() || server_up().await {
             return;
         }
         if let Ok(o) = adb(&["start-server"], QUICK).await {
@@ -1073,6 +1135,22 @@ pub async fn list_apps(serial: &str) -> Result<Vec<(String, String, bool)>, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_look_asks_whether_adbs_server_listens_before_running_adb() {
+        // review 2: a look must never start adb's server (every adb command
+        // that talks to it starts one): it probes the port first
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        assert!(crate::rt::block_on(server_up_at(port)));
+        drop(l);
+        assert!(!crate::rt::block_on(server_up_at(port)));
+        // the server down: no link, nothing asked of adb, what adb knows kept
+        let v = not_running();
+        assert_eq!(v["connected"], false);
+        assert_eq!(v["server"], false);
+        assert_eq!(v["services"], json!([]));
+    }
 
     const SERVICES: &str = "List of discovered mdns services\n\
         adb-0A1B2C3D4E5F6G-AbCdEf\t_adb-tls-connect._tcp\t192.168.1.5:39855\n\

@@ -131,7 +131,7 @@ pub fn follow(st: &mut State, cx: &mut Cx) -> Task<Message> {
         && st.adb_for != device
     {
         st.adb_for = device;
-        return crate::store::screen::load_adb(cx);
+        return crate::store::screen::look_adb(cx);
     }
     Task::none()
 }
