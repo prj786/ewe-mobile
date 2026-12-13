@@ -400,12 +400,19 @@ impl App for Mobile {
         // the pane's 1px edge takes room in CSS (border-box) and none in
         // iced: the banners and the page start inside it
         let pane = container(pane).padding(ewe::theme::tokens().shape.border_1);
-        // files dropped anywhere on the window go to the phone (the files +
-        // media slice draws App.svelte's veil while they are dragged over)
-        let pane = drag_area::<(), Message>(pane).on_drop_files(|f| {
-            Message::Store(StoreMsg::Files(store::files::Msg::Dropped(f.paths)))
+        // files dropped anywhere on the window go to the phone — the rail
+        // too (lead decision, phase 3): the whole window takes them (a
+        // target under the shell, never seen); the veil is drawn over the
+        // pane while files are dragged anywhere over the window
+        let shell =
+            stack![app_shell(rail, pane)].push_under(crate::pages::files::window_target(&self.cx));
+        let shell = drag_area::<(), Message>(shell).on_drop_files(|f| {
+            // taken only where a target said so (the phone takes files)
+            match f.target {
+                Some(()) => Message::Store(StoreMsg::Files(store::files::Msg::Dropped(f.paths))),
+                None => Message::Nothing,
+            }
         });
-        let shell = app_shell(rail, pane);
         let layers = match content {
             Content::Page(r) => self.pages.layers(r, &self.cx),
             _ => Default::default(),

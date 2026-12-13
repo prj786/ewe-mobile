@@ -356,6 +356,68 @@ fn what_the_phone_holds_never_reaches_a_log_on_any_page() {
     );
 }
 
+#[test]
+fn files_dropped_on_the_rail_go_to_the_phone_too() {
+    // lead decision (phase 3): the whole window takes a drop — the rail
+    // too — and the veil shows over the pane wherever the drag is
+    use ewe::iced::{Event, Point, window};
+    use ewe::transfer::{self, Action, Payload};
+    let redraw = || Event::Window(window::Event::RedrawRequested(std::time::Instant::now()));
+    let id = window::Id::unique();
+    // over the rail (196 px wide at 1040), near its foot
+    let rail = Point::new(60.0, 600.0);
+    let payload = Payload {
+        paths: vec![std::path::PathBuf::from("/home/you/a.jpg")],
+        text: None,
+    };
+    let (tap, core, mut run, mut a) = on("phone");
+    let msgs = {
+        let mut ui = ewe::test::app(&a, &core);
+        transfer::simulate_hover(id, rail, vec![transfer::URI_LIST.into()]);
+        ui.simulate([redraw()]);
+        assert!(
+            ui.has_text("Drop to send to Pixel 9"),
+            "the veil over the pane"
+        );
+        transfer::simulate_drop(id, rail, payload.clone(), Action::Copy);
+        ui.simulate([redraw()]);
+        ui.messages()
+    };
+    transfer::simulate_leave();
+    let dropped: Vec<Message> = msgs
+        .into_iter()
+        .filter(|m| matches!(m, Message::Store(StoreMsg::Files(_))))
+        .collect();
+    assert_eq!(dropped.len(), 1, "the drop on the rail was taken");
+    tap.take();
+    for m in dropped {
+        run.send(&mut a, &core, m);
+    }
+    run.settle(&mut a, &core, SOON);
+    assert_eq!(
+        tap.of("share_files"),
+        [json!({ "device": "mock_pixel", "paths": ["/home/you/a.jpg"] })]
+    );
+    // out of reach: no target anywhere, nothing taken, no veil
+    let (_tap, core, _run, a) = on("phone-away");
+    let msgs = {
+        let mut ui = ewe::test::app(&a, &core);
+        transfer::simulate_hover(id, rail, vec![transfer::URI_LIST.into()]);
+        ui.simulate([redraw()]);
+        assert!(!ui.has_text("Drop to send to Pixel 9"));
+        transfer::simulate_drop(id, rail, payload, Action::Copy);
+        ui.simulate([redraw()]);
+        ui.messages()
+    };
+    transfer::simulate_leave();
+    assert!(
+        !msgs
+            .iter()
+            .any(|m| matches!(m, Message::Store(StoreMsg::Files(_)))),
+        "nothing taken out of reach"
+    );
+}
+
 /// A phone out of reach from now on: the daemon's list says so and the
 /// window looks again (what its `devices` event does).
 fn goes_away(tap: &Tap, run: &mut Runner, a: &mut Mobile, core: &Core) {

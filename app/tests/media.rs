@@ -646,7 +646,8 @@ fn the_veil_shows_only_while_something_is_dragged_over_the_window() {
         vec!["text/uri-list".into()],
     );
     let shown = has(&a, &core, "Drop to send to Pixel 9");
-    // over the rail a drop is refused (the drag area is the pane): no veil
+    // over the rail a drop is taken too (phase 3, lead decision): the veil
+    // shows over the pane all the same
     ewe::transfer::simulate_hover(
         w,
         ewe::iced::Point::new(60.0, 300.0),
@@ -655,7 +656,7 @@ fn the_veil_shows_only_while_something_is_dragged_over_the_window() {
     let over_rail = has(&a, &core, "Drop to send to Pixel 9");
     ewe::transfer::simulate_leave();
     assert!(shown);
-    assert!(!over_rail);
+    assert!(over_rail);
     assert!(!has(&a, &core, "Drop to send to Pixel 9"));
 }
 

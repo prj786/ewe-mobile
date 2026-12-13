@@ -5,16 +5,17 @@
 //! Received — what the phone sent while this window was open, one click from
 //! opening.
 //!
-//! **The drop veil** ("Drop to send to {phone}"): the whole pane is a libewe
-//! `drop_target` inside the window's `drag_area` (app.rs), so a system drag
-//! over it is answered "take it" and its drop reaches
-//! `store::files::Msg::Dropped`. libewe's `drag_area` has no "a drag is over
-//! the window" message (libewe ask 6), so the veil is drawn by a widget of
-//! its own ([`Gate`]) that reads `ewe::transfer::hovering` on each frame —
-//! the runtime redraws after every transfer event — and draws nothing
-//! otherwise (it takes no pointer, so the page under it works as before).
-//! The target is the pane (app.rs' drag area wraps the pane, not the rail),
-//! so the veil shows while the drag is over the pane: where a drop lands.
+//! **The drop veil** ("Drop to send to {phone}"): the whole window is a
+//! libewe `drop_target` inside its `drag_area` (app.rs: [`window_target`],
+//! under the shell where it is never seen, and the veil's own over the
+//! pane), so a system drag anywhere over it — the rail too — is answered
+//! "take it" and its drop reaches `store::files::Msg::Dropped`. libewe's
+//! `drag_area` has no "a drag is over the window" message (libewe ask 6),
+//! so the veil is drawn by a widget of its own ([`Gate`]) that reads
+//! `ewe::transfer::hovering` on each frame — the runtime redraws after
+//! every transfer event — and draws nothing otherwise (it takes no pointer,
+//! so the page under it works as before). It covers the pane only, while
+//! the drag is anywhere over the window, as App.svelte's did.
 
 use ewe::focus::{Ring, focusable};
 use ewe::iced::advanced::layout::{self, Layout};
@@ -552,17 +553,95 @@ pub fn veil<'a>(cx: &'a Cx) -> Option<Element<'a, Message>> {
     )
 }
 
-/// Draws its content only while a system drag is over the pane, and never
-/// takes the pointer: the page under it works as if it were not there.
+/// The whole window as a drop target while the phone takes files: laid
+/// under the shell (app.rs) and never drawn (its drop look would wash the
+/// window), but a drag over the rail finds it, so a drop there goes to the
+/// phone too. The same key as the veil's: a drag over either lights both,
+/// so the pane shows the veil wherever the drag is.
+pub fn window_target<'a>(cx: &Cx) -> Element<'a, Message> {
+    let on = cx.store.usable() && cx.store.can(&["share"]);
+    Unseen {
+        content: drop_target::<(), Message>(space().width(Length::Fill).height(Length::Fill), ())
+            .accept(on)
+            .into(),
+    }
+    .into()
+}
+
+/// Lays out and is found like its content, and draws nothing.
+struct Unseen<'a> {
+    content: Element<'a, Message>,
+}
+
+impl Widget<Message, Theme, ewe::Renderer> for Unseen<'_> {
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.content)]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(std::slice::from_ref(&self.content));
+    }
+
+    fn size(&self) -> Size<Length> {
+        self.content.as_widget().size()
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &ewe::Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        let child = self
+            .content
+            .as_widget_mut()
+            .layout(&mut tree.children[0], renderer, limits);
+        layout::Node::with_children(child.size(), vec![child])
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &ewe::Renderer,
+        operation: &mut dyn ewe::iced::advanced::widget::Operation,
+    ) {
+        if let Some(l) = layout.children().next() {
+            self.content
+                .as_widget_mut()
+                .operate(&mut tree.children[0], l, renderer, operation);
+        }
+    }
+
+    fn draw(
+        &self,
+        _tree: &Tree,
+        _renderer: &mut ewe::Renderer,
+        _theme: &Theme,
+        _style: &renderer::Style,
+        _layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        _viewport: &Rectangle,
+    ) {
+    }
+}
+
+impl<'a> From<Unseen<'a>> for Element<'a, Message> {
+    fn from(u: Unseen<'a>) -> Self {
+        Element::new(u)
+    }
+}
+
+/// Draws its content only while a system drag is over the window, and
+/// never takes the pointer: the page under it works as if it were not
+/// there.
 struct Gate<'a> {
     content: Element<'a, Message>,
 }
 
-/// A drag is over the pane (`bounds`): where a drop lands. (A drag over
-/// the rail is refused — the window's drag area is the pane — so the veil
-/// does not promise it.)
-fn dragging(bounds: Rectangle) -> bool {
-    ewe::transfer::hovering(None).is_some_and(|d| bounds.contains(d.position))
+/// A system drag is over the window (anywhere: the rail takes drops too).
+fn dragging(_bounds: Rectangle) -> bool {
+    ewe::transfer::hovering(None).is_some()
 }
 
 impl Widget<Message, Theme, ewe::Renderer> for Gate<'_> {
