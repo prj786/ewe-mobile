@@ -52,16 +52,7 @@ const SETTLE_EMPTY: Duration = Duration::from_secs(4); // ewe-lint: allow — st
 /// side (`.bubble__media img`: at most the bubble's 560 px, 240 tall).
 pub const THUMB_PX: u32 = 560;
 
-/// Words that never reach a log: a message, a number, a name, a link, what
-/// was typed. `{:?}` prints `Private(…)`.
-#[derive(Clone, PartialEq, Eq, Default)]
-pub struct Private<T>(pub T);
-
-impl<T> std::fmt::Debug for Private<T> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Private(…)")
-    }
-}
+pub use super::Private;
 
 /// An attachment of a message.
 #[derive(Clone, Deserialize, Default, PartialEq)]

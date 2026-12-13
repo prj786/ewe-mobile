@@ -43,6 +43,17 @@ pub mod notes;
 pub mod screen;
 pub mod talk;
 
+/// Words that never reach a log: a message, a number, a name, a link, what
+/// was typed or pasted. `{:?}` prints `Private(…)`.
+#[derive(Clone, PartialEq, Eq, Default)]
+pub struct Private<T>(pub T);
+
+impl<T> std::fmt::Debug for Private<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Private(…)")
+    }
+}
+
 /// Where the window is with the daemon (`app.boot`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Boot {

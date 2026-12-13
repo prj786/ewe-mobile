@@ -14,8 +14,11 @@
 //!
 //! Every call goes out in order, one at a time (a click never overtakes the
 //! move that led to it); moves waiting in the line are added up into one,
-//! so a slow phone gets fewer, bigger moves, never a flood. A finger left
-//! down on the phone when the page goes is lifted ([`Lift`]).
+//! so a slow phone gets fewer, bigger moves, never a flood. The line
+//! ([`Line`]) outlives the page, as Remote.svelte's promise chain did: what
+//! was typed or done before the page was left still goes, in order. A
+//! finger left down on the phone when the page goes is lifted ([`Lift`]):
+//! the finger counts as up only once a release went through.
 
 pub mod keys;
 pub mod pad;
@@ -23,9 +26,8 @@ pub mod touch;
 
 use std::collections::VecDeque;
 use std::hash::{Hash, Hasher};
-use std::sync::Arc;
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use ewe::iced::font::Weight;
@@ -44,6 +46,7 @@ use crate::pages::{Layers, PageMsg};
 use crate::parts::alert;
 use crate::parts::rich::marked;
 use crate::parts::{self, group};
+use crate::store::Private;
 use crate::store::screen as store;
 use touch::{Act, KeyIn, Look, Mods, Pad, Part, Wheel, is_touch, paste_parts};
 
@@ -54,7 +57,8 @@ const QUIET: Duration = Duration::from_secs(5); // ewe-lint: allow — Remote.sv
 /// The echo line keeps the last few keys.
 const ECHO: usize = 32;
 
-/// One call to the phone, waiting its turn.
+/// One call to the phone, waiting its turn. What is typed prints as its
+/// length only.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Send {
     Move {
@@ -70,13 +74,145 @@ pub enum Send {
     },
     Key {
         device: String,
-        key: String,
+        key: Private<String>,
         mods: Mods,
     },
     Text {
         device: String,
-        text: String,
+        text: Private<String>,
     },
+}
+
+/// Whether a finger is down on the phone: `singlehold` went into the line
+/// and no `singlerelease` has gone through since.
+#[derive(Debug, Default)]
+pub struct Finger {
+    down: AtomicBool,
+    /// releases in the line or out, not answered yet
+    releasing: AtomicU32,
+    /// the page went while a release was in the line: if that one fails,
+    /// one more is sent
+    orphaned: AtomicBool,
+}
+
+impl Finger {
+    pub fn is_down(&self) -> bool {
+        self.down.load(Ordering::SeqCst)
+    }
+}
+
+/// The line of calls to the phone (Remote.svelte's `inOrder`): one at a
+/// time, in the order they happened. Each call is its own task waiting its
+/// turn; the tasks run whatever the page does, so leaving the page drops
+/// nothing that was already in the line.
+#[derive(Debug, Clone, Default)]
+pub struct Line {
+    waiting: Arc<Mutex<VecDeque<Send>>>,
+    turn: Arc<tokio::sync::Mutex<()>>,
+    pub finger: Arc<Finger>,
+}
+
+impl Line {
+    /// The calls waiting their turn (the one out is not among them).
+    pub fn waiting(&self) -> Vec<Send> {
+        self.lock().iter().cloned().collect()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, VecDeque<Send>> {
+        self.waiting.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// `s` into the line; a move behind a move still waiting is added to it
+    /// (`false`: nothing new to send).
+    fn add(&self, s: Send) -> bool {
+        let mut q = self.lock();
+        if let (
+            Send::Move { device, dx, dy },
+            Some(Send::Move {
+                device: d2,
+                dx: x2,
+                dy: y2,
+            }),
+        ) = (&s, q.back_mut())
+            && device == d2
+        {
+            *x2 += dx;
+            *y2 += dy;
+            return false;
+        }
+        if let Send::Do { action, .. } = &s {
+            match *action {
+                "singlehold" => self.finger.down.store(true, Ordering::SeqCst),
+                "singlerelease" => {
+                    self.finger.releasing.fetch_add(1, Ordering::SeqCst);
+                }
+                _ => {}
+            }
+        }
+        q.push_back(s);
+        true
+    }
+
+    /// The call at the head of the line, once it is its turn (one task per
+    /// call added). A release that went through lifts the finger.
+    async fn next(self, api: Api) -> Result<(), String> {
+        let _turn = self.turn.clone().lock_owned().await; // held until this one is answered
+        let Some(s) = self.lock().pop_front() else {
+            return Ok(());
+        };
+        let release = matches!(
+            s,
+            Send::Do {
+                action: "singlerelease",
+                ..
+            }
+        );
+        let device = match &s {
+            Send::Move { device, .. }
+            | Send::Do { device, .. }
+            | Send::Key { device, .. }
+            | Send::Text { device, .. } => device.clone(),
+        };
+        let r = send(api.clone(), s).await;
+        if release {
+            let f = &self.finger;
+            f.releasing.fetch_sub(1, Ordering::SeqCst);
+            if r.is_ok() {
+                f.down.store(false, Ordering::SeqCst);
+                f.orphaned.store(false, Ordering::SeqCst);
+            } else if f.orphaned.swap(false, Ordering::SeqCst) {
+                // nobody is left to lift it: once more (after this turn)
+                self.lift(&api, &device);
+            }
+        }
+        r
+    }
+
+    /// The page went with the finger down: lift it — unless a release is
+    /// in the line already (then once more if that one fails).
+    fn lift(&self, api: &Api, device: &str) {
+        let f = &self.finger;
+        if !f.is_down() {
+            return;
+        }
+        if f.releasing.load(Ordering::SeqCst) > 0 {
+            f.orphaned.store(true, Ordering::SeqCst);
+            return;
+        }
+        let release = Send::Do {
+            device: device.to_string(),
+            action: "singlerelease",
+            dx: None,
+            dy: None,
+        };
+        if self.add(release) {
+            let line = self.clone();
+            let api = api.clone();
+            mobile_core::rt::spawn(async move {
+                let _ = line.next(api).await;
+            });
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -94,13 +230,10 @@ pub struct State {
     pub acks_seen: Option<u64>,
     /// `on/canType` when the keyboard was last looked at
     pub keyboard_key: String,
-    /// the line of calls, and whether one is out
-    pub queue: VecDeque<Send>,
-    pub sending: bool,
+    /// the line of calls to the phone (it outlives the page)
+    pub line: Line,
     /// a failure was said in the last 5 s
     pub warned: bool,
-    /// a finger is down on the phone (`singlehold` sent, `singlerelease` not)
-    pub finger: Arc<AtomicBool>,
     /// which hold this is (the lift's subscription is keyed on it)
     pub holds: u64,
 }
@@ -125,8 +258,10 @@ pub enum Msg {
     Unwarn,
     /// The typing box.
     Typing(bool),
-    Key(String, Mods, String),
-    Text(String),
+    /// A key (its name, its modifiers, what it shows in the echo line).
+    Key(Private<String>, Mods, Private<String>),
+    /// Pasted or composed text.
+    Text(Private<String>),
     /// The 1.5 s look for the phone's answer to a key.
     Expect {
         shown: u64,
@@ -228,48 +363,26 @@ fn collapse(s: &str) -> String {
     out
 }
 
-/// A call into the line; moves still waiting are added up into one.
+/// A call into the line, sent when its turn comes; moves still waiting are
+/// added up into one.
 fn push(st: &mut State, cx: &mut Cx, s: Send) -> Task<Message> {
-    if let (
-        Send::Move { device, dx, dy },
-        Some(Send::Move {
-            device: d2,
-            dx: x2,
-            dy: y2,
-        }),
-    ) = (&s, st.queue.back_mut())
-        && device == d2
-    {
-        *x2 += dx;
-        *y2 += dy;
-        return Task::none();
-    }
-    if let Send::Do { action, .. } = &s {
-        match *action {
-            "singlehold" => {
-                st.holds += 1;
-                st.finger.store(true, Ordering::SeqCst);
-            }
-            "singlerelease" => st.finger.store(false, Ordering::SeqCst),
-            _ => {}
+    if matches!(
+        s,
+        Send::Do {
+            action: "singlehold",
+            ..
         }
+    ) {
+        st.holds += 1;
     }
-    st.queue.push_back(s);
-    pump(st, cx)
-}
-
-/// The next call in the line, when none is out.
-fn pump(st: &mut State, cx: &mut Cx) -> Task<Message> {
-    if st.sending {
+    if !st.line.add(s) {
         return Task::none();
     }
-    let Some(s) = st.queue.pop_front() else {
-        return Task::none();
-    };
-    st.sending = true;
     let api = cx.api.clone();
     let shown = cx.shown;
-    Task::perform(send(api, s), move |r| m(Msg::Sent { shown, r }))
+    Task::perform(st.line.clone().next(api), move |r| {
+        m(Msg::Sent { shown, r })
+    })
 }
 
 async fn send(api: Api, s: Send) -> Result<(), String> {
@@ -281,8 +394,8 @@ async fn send(api: Api, s: Send) -> Result<(), String> {
             dx,
             dy,
         } => api.pointer_do(&device, action, dx, dy).await,
-        Send::Key { device, key, mods } => api.key_send(&device, &key, mods.into()).await,
-        Send::Text { device, text } => api.text_send(&device, &text).await,
+        Send::Key { device, key, mods } => api.key_send(&device, &key.0, mods.into()).await,
+        Send::Text { device, text } => api.text_send(&device, &text.0).await,
     }
 }
 
@@ -396,20 +509,17 @@ pub fn update(st: &mut State, cx: &mut Cx, msg: Msg) -> Task<Message> {
         }
         Msg::Sent { shown, r } => {
             if shown != cx.shown {
-                // a line of an earlier showing: that page is gone
+                // a call of an earlier showing went (or not): that page is gone
                 return Task::none();
             }
-            st.sending = false;
-            let mut t = Vec::new();
-            if let Err(e) = r
-                && !st.warned
-            {
-                st.warned = true;
-                cx.fail(&e, "The phone didn’t take that.");
-                t.push(after(QUIET, m(Msg::Unwarn)));
+            match r {
+                Err(e) if !st.warned => {
+                    st.warned = true;
+                    cx.fail(&e, "The phone didn’t take that.");
+                    after(QUIET, m(Msg::Unwarn))
+                }
+                _ => Task::none(),
             }
-            t.push(pump(st, cx));
-            Task::batch(t)
         }
         Msg::Unwarn => {
             st.warned = false;
@@ -419,7 +529,7 @@ pub fn update(st: &mut State, cx: &mut Cx, msg: Msg) -> Task<Message> {
             st.typing = on;
             Task::none()
         }
-        Msg::Key(key, mods, shown) => {
+        Msg::Key(Private(key), mods, Private(shown)) => {
             if !c.keys {
                 return Task::none();
             }
@@ -430,10 +540,11 @@ pub fn update(st: &mut State, cx: &mut Cx, msg: Msg) -> Task<Message> {
                 st.echo = tail(&format!("{}{shown}", st.echo));
             }
             let device = cx.device_id();
+            let key = Private(key);
             let t = push(st, cx, Send::Key { device, key, mods });
             Task::batch([t, expect_answer(cx)])
         }
-        Msg::Text(text) => {
+        Msg::Text(Private(text)) => {
             if !c.keys {
                 return Task::none();
             }
@@ -450,14 +561,14 @@ pub fn update(st: &mut State, cx: &mut Cx, msg: Msg) -> Task<Message> {
                         said.push_str(&t);
                         Send::Text {
                             device: device.clone(),
-                            text: t,
+                            text: Private(t),
                         }
                     }
                     Part::Enter => {
                         said.push('⏎');
                         Send::Key {
                             device: device.clone(),
-                            key: "Enter".into(),
+                            key: Private("Enter".into()),
                             mods: Mods::default(),
                         }
                     }
@@ -750,8 +861,8 @@ fn the_keys<'a>(st: &'a State, c: &Can, name: &str) -> Element<'a, Message> {
         keys_id(),
         keys::Calls {
             typing: |on| m(Msg::Typing(on)),
-            key: |k, mods, shown| m(Msg::Key(k, mods, shown)),
-            text: |t| m(Msg::Text(t)),
+            key: |k, mods, shown| m(Msg::Key(Private(k), mods, Private(shown))),
+            text: |t| m(Msg::Text(Private(t))),
         },
     )
     .into()
@@ -767,7 +878,7 @@ pub fn layers<'a>(_st: &'a State, _cx: &'a Cx) -> Layers<'a> {
 pub struct Lift {
     pub api: Api,
     pub device: String,
-    pub finger: Arc<AtomicBool>,
+    pub line: Line,
     pub hold: u64,
 }
 
@@ -778,18 +889,14 @@ impl Hash for Lift {
     }
 }
 
-/// Lifts the finger when it is dropped, if it is still down.
+/// Lifts the finger when it is dropped, if it is still down: a release
+/// through the line (after what is waiting in it), unless one is in the
+/// line already.
 pub struct LiftGuard(pub Lift);
 
 impl Drop for LiftGuard {
     fn drop(&mut self) {
-        if self.0.finger.swap(false, Ordering::SeqCst) {
-            let api = self.0.api.clone();
-            let device = self.0.device.clone();
-            mobile_core::rt::spawn(async move {
-                let _ = api.pointer_do(&device, "singlerelease", None, None).await;
-            });
-        }
+        self.0.line.lift(&self.0.api, &self.0.device);
     }
 }
 
@@ -803,14 +910,14 @@ fn lift(l: &Lift) -> impl ewe::iced::futures::Stream<Item = Message> + use<> {
 }
 
 pub fn subscription(st: &State, cx: &Cx) -> Subscription<Message> {
-    if !st.finger.load(Ordering::SeqCst) {
+    if !st.line.finger.is_down() {
         return Subscription::none();
     }
     Subscription::run_with(
         Lift {
             api: cx.api.clone(),
             device: cx.device_id(),
-            finger: st.finger.clone(),
+            line: st.line.clone(),
             hold: st.holds,
         },
         lift,
@@ -830,7 +937,7 @@ pub fn scene(st: &mut State, cx: &mut Cx, scene: &str) -> Task<Message> {
                 ..KeyIn::default()
             };
             if let touch::KeyOut::Send { key, mods, shown } = touch::key_for(&e) {
-                t.push(update(st, cx, Msg::Key(key, mods, shown)));
+                t.push(update(st, cx, Msg::Key(Private(key), mods, Private(shown))));
             }
         }
         Task::batch(t)
@@ -869,35 +976,89 @@ mod tests {
         assert!(tail(&long).ends_with("ქართ"));
     }
 
-    #[test]
-    fn a_finger_left_down_is_lifted_when_the_lift_goes() {
-        let rec = mobile_core::api::Recorder::new();
-        let api = Api::fake(rec.clone());
-        let finger = Arc::new(AtomicBool::new(true));
-        drop(LiftGuard(Lift {
-            api: api.clone(),
-            device: "mock_pixel".into(),
-            finger: finger.clone(),
-            hold: 1,
-        }));
-        // the lift runs on mobile-core's runtime
-        for _ in 0..100 {
-            if !rec.names().is_empty() {
+    /// Waits (on the real clock) until `rec` has `n` calls.
+    fn calls(rec: &mobile_core::api::Recorder, n: usize) -> Vec<String> {
+        for _ in 0..200 {
+            if rec.names().len() >= n {
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert_eq!(rec.names(), ["pointer_do"]);
-        assert_eq!(rec.calls()[0].1["action"], "singlerelease");
-        assert!(!finger.load(Ordering::SeqCst));
-        // lifted already (the release went out in the line): nothing more
+        rec.names()
+    }
+
+    fn hold() -> Send {
+        Send::Do {
+            device: "mock_pixel".into(),
+            action: "singlehold",
+            dx: None,
+            dy: None,
+        }
+    }
+
+    #[test]
+    fn a_finger_left_down_is_lifted_when_the_lift_goes() {
+        let rec = mobile_core::api::Recorder::new();
+        let api = Api::fake(rec.clone());
+        let line = Line::default();
+        assert!(line.add(hold()));
+        assert!(line.finger.is_down());
+        drop(LiftGuard(Lift {
+            api: api.clone(),
+            device: "mock_pixel".into(),
+            line: line.clone(),
+            hold: 1,
+        }));
+        // the lift goes through the line, on mobile-core's runtime: after
+        // the hold still waiting in it
+        mobile_core::rt::spawn(line.clone().next(api.clone()));
+        let names = calls(&rec, 2);
+        assert_eq!(names, ["pointer_do", "pointer_do"]);
+        let actions: Vec<_> = rec.calls().iter().map(|c| c.1["action"].clone()).collect();
+        assert_eq!(actions, ["singlehold", "singlerelease"]);
+        for _ in 0..200 {
+            if !line.finger.is_down() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!line.finger.is_down());
+        // lifted already: nothing more
         drop(LiftGuard(Lift {
             api,
             device: "mock_pixel".into(),
-            finger,
+            line,
             hold: 2,
         }));
         std::thread::sleep(Duration::from_millis(50));
-        assert_eq!(rec.names().len(), 1);
+        assert_eq!(rec.names().len(), 2);
+    }
+
+    #[test]
+    fn a_release_in_the_line_is_not_sent_twice() {
+        let rec = mobile_core::api::Recorder::new();
+        let api = Api::fake(rec.clone());
+        let line = Line::default();
+        line.add(hold());
+        line.add(Send::Do {
+            device: "mock_pixel".into(),
+            action: "singlerelease",
+            dx: None,
+            dy: None,
+        });
+        // the page goes before the release went: it still goes, once
+        drop(LiftGuard(Lift {
+            api: api.clone(),
+            device: "mock_pixel".into(),
+            line: line.clone(),
+            hold: 1,
+        }));
+        assert_eq!(line.waiting().len(), 2);
+        mobile_core::rt::spawn(line.clone().next(api.clone()));
+        mobile_core::rt::spawn(line.clone().next(api));
+        assert_eq!(calls(&rec, 2).len(), 2);
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(rec.names().len(), 2);
+        assert!(!line.finger.is_down());
     }
 }

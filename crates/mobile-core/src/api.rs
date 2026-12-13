@@ -81,6 +81,12 @@ pub trait Fake: Send + Sync {
         false
     }
 
+    /// How long `cmd` takes before it answers (a slow phone, in a test: the
+    /// answer comes, late).
+    fn delay(&self, _cmd: &str, _args: &Value) -> Option<std::time::Duration> {
+        None
+    }
+
     /// The daemon's events from now on go to `emit` (the demo's scripted
     /// moments: a pairing that completes, a call that rings).
     fn listen(&self, _emit: Emit) {}
@@ -135,6 +141,9 @@ impl Api {
             Inner::Fake(f) => {
                 if f.hangs(cmd, &args) {
                     std::future::pending::<()>().await;
+                }
+                if let Some(d) = f.delay(cmd, &args) {
+                    tokio::time::sleep(d).await;
                 }
                 f.invoke(cmd, &args)
             }

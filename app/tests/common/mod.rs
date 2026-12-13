@@ -31,6 +31,9 @@ pub struct Tap {
     pub overrides: Mutex<Vec<(String, Result<Value, String>)>>,
     /// Commands that never answer from now on.
     pub hung: Mutex<Vec<String>>,
+    /// Commands that answer this late from now on (written down when asked,
+    /// answered with what is in force when the time is up).
+    pub slow: Mutex<Vec<(String, Duration)>>,
     pub offered: Mutex<Vec<PathBuf>>,
     pub shut: Mutex<u32>,
 }
@@ -42,6 +45,7 @@ impl Tap {
             calls: Mutex::new(Vec::new()),
             overrides: Mutex::new(Vec::new()),
             hung: Mutex::new(Vec::new()),
+            slow: Mutex::new(Vec::new()),
             offered: Mutex::new(Vec::new()),
             shut: Mutex::new(0),
         })
@@ -54,6 +58,11 @@ impl Tap {
 
     pub fn hang(&self, cmd: &str) {
         self.hung.lock().unwrap().push(cmd.to_string());
+    }
+
+    /// `cmd` answers `d` after it is asked, from now on.
+    pub fn slow(&self, cmd: &str, d: Duration) {
+        self.slow.lock().unwrap().push((cmd.to_string(), d));
     }
 
     pub fn unhang(&self, cmd: &str) {
@@ -84,10 +93,13 @@ impl Tap {
 
 impl Fake for Tap {
     fn invoke(&self, cmd: &str, args: &Value) -> Result<Value, String> {
-        self.calls
-            .lock()
-            .unwrap()
-            .push((cmd.to_string(), args.clone()));
+        let slow = self.slow.lock().unwrap().iter().any(|(c, _)| c == cmd);
+        if !slow {
+            self.calls
+                .lock()
+                .unwrap()
+                .push((cmd.to_string(), args.clone()));
+        }
         if let Some((_, v)) = self
             .overrides
             .lock()
@@ -111,6 +123,23 @@ impl Fake for Tap {
                 .push((cmd.to_string(), args.clone()));
         }
         hung
+    }
+
+    fn delay(&self, cmd: &str, args: &Value) -> Option<Duration> {
+        let d = self
+            .slow
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|(c, _)| c == cmd)
+            .map(|(_, d)| *d)?;
+        // asked now, answered later: written down when asked
+        self.calls
+            .lock()
+            .unwrap()
+            .push((cmd.to_string(), args.clone()));
+        Some(d)
     }
 
     fn listen(&self, emit: Emit) {

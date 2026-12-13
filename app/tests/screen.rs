@@ -8,14 +8,12 @@
 
 mod common;
 
-use std::sync::atomic::Ordering;
-
 use common::*;
 use ewe_mobile::Message;
 use ewe_mobile::demo::Demo;
 use ewe_mobile::pages::remote::{self, Send};
 use ewe_mobile::pages::{PageMsg, Route, apps, screen};
-use ewe_mobile::store::{StoreMsg, screen as store};
+use ewe_mobile::store::{Private, StoreMsg, screen as store};
 use serde_json::{Value, json};
 
 /// Calls that only look (none of them makes the phone or this computer do
@@ -713,9 +711,17 @@ fn remote_keys_and_text_go_out_in_order() {
         let remote::touch::KeyOut::Send { key, mods, shown } = remote::touch::key_for(&e) else {
             panic!("{k}")
         };
-        run.send(&mut a, &core, rem(remote::Msg::Key(key, mods, shown)));
+        run.send(
+            &mut a,
+            &core,
+            rem(remote::Msg::Key(Private(key), mods, Private(shown))),
+        );
     }
-    run.send(&mut a, &core, rem(remote::Msg::Text("a\tb\nc".into())));
+    run.send(
+        &mut a,
+        &core,
+        rem(remote::Msg::Text(Private("a\tb\nc".into()))),
+    );
     run.settle(&mut a, &core, SOON);
     let k = |key: &str, shift: bool| json!({ "device": PIXEL, "key": key, "shift": shift, "ctrl": false, "alt": false, "meta": false });
     let calls: Vec<(String, Value)> = tap.calls();
@@ -749,7 +755,11 @@ fn keys_the_phone_answers_none_of_are_said() {
     run.send(
         &mut a,
         &core,
-        rem(remote::Msg::Key("H".into(), Default::default(), "H".into())),
+        rem(remote::Msg::Key(
+            Private("H".into()),
+            Default::default(),
+            Private("H".into()),
+        )),
     );
     run.settle(&mut a, &core, SOON);
     assert!(a.pages.remote.untaken);
@@ -777,9 +787,17 @@ fn keys_wait_for_the_phone_to_allow_them() {
     run.send(
         &mut a,
         &core,
-        rem(remote::Msg::Key("a".into(), Default::default(), "a".into())),
+        rem(remote::Msg::Key(
+            Private("a".into()),
+            Default::default(),
+            Private("a".into()),
+        )),
     );
-    run.send(&mut a, &core, rem(remote::Msg::Text("hello".into())));
+    run.send(
+        &mut a,
+        &core,
+        rem(remote::Msg::Text(Private("hello".into()))),
+    );
     run.settle(&mut a, &core, SOON);
     assert!(tap.names().is_empty());
     // the phone says it takes keys: the page notices by itself
@@ -836,7 +854,7 @@ fn holding_still_puts_the_finger_down_and_letting_go_lifts_it() {
     // the paused clock: the 450 ms pass
     run.settle(&mut a, &core, SOON);
     assert!(a.pages.remote.look.dragging);
-    assert!(a.pages.remote.finger.load(Ordering::SeqCst));
+    assert!(a.pages.remote.line.finger.is_down());
     assert!(has(&a, &core, "Finger down. Drag to swipe"));
     run.send(&mut a, &core, rem(remote::Msg::Motion(10.0, 50.0)));
     run.send(&mut a, &core, rem(remote::Msg::Release));
@@ -850,7 +868,100 @@ fn holding_still_puts_the_finger_down_and_letting_go_lifts_it() {
         })
         .collect();
     assert_eq!(seen, ["singlehold", "move 0,60", "singlerelease"]);
-    assert!(!a.pages.remote.finger.load(Ordering::SeqCst));
+    assert!(!a.pages.remote.line.finger.is_down());
+}
+
+#[test]
+fn leaving_the_page_lifts_the_finger_and_sends_what_was_typed() {
+    // review 1: a release still in the line when the page goes is sent
+    // (the finger is up only once it went through), and so are the keys
+    // typed before it
+    let (tap, core, mut run, mut a) = on("remote", Route::Remote);
+    tap.take();
+    run.send(&mut a, &core, rem(remote::Msg::Press(10.0, 10.0, 0)));
+    run.settle(&mut a, &core, SOON);
+    assert!(a.pages.remote.line.finger.is_down());
+    // a slow phone: the move is out, the release waits behind it
+    tap.slow("pointer_move", std::time::Duration::from_secs(3));
+    run.send(&mut a, &core, rem(remote::Msg::Motion(10.0, 60.0)));
+    run.run(&mut a, &core, std::time::Duration::from_millis(500), |_| {
+        false
+    });
+    run.send(&mut a, &core, rem(remote::Msg::Release));
+    assert_eq!(a.pages.remote.line.waiting().len(), 1);
+    assert!(a.pages.remote.line.finger.is_down());
+    run.send(&mut a, &core, Message::Go(Route::Phone));
+    run.settle(&mut a, &core, std::time::Duration::from_secs(10));
+    let actions: Vec<String> = tap
+        .calls()
+        .into_iter()
+        .filter(|(c, _)| c.starts_with("pointer"))
+        .map(|(c, v)| match c.as_str() {
+            "pointer_do" => v["action"].as_str().unwrap_or("").to_string(),
+            _ => "move".into(),
+        })
+        .collect();
+    assert_eq!(actions, ["singlehold", "move", "singlerelease"]);
+    // the release a refusing phone did not take: lifted once more
+    let (tap, core, mut run, mut a) = on("remote", Route::Remote);
+    run.send(&mut a, &core, rem(remote::Msg::Press(10.0, 10.0, 0)));
+    run.settle(&mut a, &core, SOON);
+    tap.take();
+    tap.slow("pointer_do", std::time::Duration::from_secs(1));
+    tap.answer("pointer_do", Err("The phone isn’t in reach.".into()));
+    run.send(&mut a, &core, rem(remote::Msg::Release));
+    // the page goes: its subscription's guard with it (what the runtime
+    // does when Remote's subscription leaves the window's)
+    let lift = remote::Lift {
+        api: a.cx.api.clone(),
+        device: PIXEL.into(),
+        line: a.pages.remote.line.clone(),
+        hold: a.pages.remote.holds,
+    };
+    run.send(&mut a, &core, Message::Go(Route::Phone));
+    drop(remote::LiftGuard(lift));
+    // the release fails; the second goes on the same runtime: the clock
+    // runs on while a task sleeps
+    run.push(ewe::iced::Task::perform(
+        async { tokio::time::sleep(std::time::Duration::from_secs(5)).await },
+        |_| Message::Nothing,
+    ));
+    run.settle(&mut a, &core, std::time::Duration::from_secs(10));
+    run.push(ewe::iced::Task::perform(
+        async { tokio::time::sleep(std::time::Duration::from_secs(5)).await },
+        |_| Message::Nothing,
+    ));
+    run.settle(&mut a, &core, std::time::Duration::from_secs(10));
+    let releases: Vec<Value> = tap
+        .of("pointer_do")
+        .into_iter()
+        .map(|v| v["action"].clone())
+        .collect();
+    assert_eq!(releases, ["singlerelease", "singlerelease"]);
+    // keys typed while a call is out still go when the page is left
+    let (tap, core, mut run, mut a) = on("remote", Route::Remote);
+    run.send(&mut a, &core, rem(remote::Msg::Typing(true)));
+    tap.take();
+    tap.slow("key_send", std::time::Duration::from_secs(2));
+    for k in ["a", "b", "c"] {
+        run.send(
+            &mut a,
+            &core,
+            rem(remote::Msg::Key(
+                Private(k.into()),
+                Default::default(),
+                Private(k.into()),
+            )),
+        );
+    }
+    run.send(&mut a, &core, Message::Go(Route::Phone));
+    run.settle(&mut a, &core, std::time::Duration::from_secs(20));
+    let keys: Vec<Value> = tap
+        .of("key_send")
+        .into_iter()
+        .map(|v| v["key"].clone())
+        .collect();
+    assert_eq!(keys, ["a", "b", "c"]);
 }
 
 #[test]
@@ -859,7 +970,10 @@ fn a_slow_phone_gets_the_moves_added_up_not_a_flood() {
     tap.take();
     tap.hang("pointer_move");
     run.send(&mut a, &core, rem(remote::Msg::Press(0.0, 0.0, 0)));
-    for x in 1..=40 {
+    // the first move goes out (and the phone never answers it)
+    run.send(&mut a, &core, rem(remote::Msg::Motion(10.0, 0.0)));
+    run.settle(&mut a, &core, SOON);
+    for x in 2..=40 {
         run.send(
             &mut a,
             &core,
@@ -870,10 +984,10 @@ fn a_slow_phone_gets_the_moves_added_up_not_a_flood() {
     // one move out (the phone has not answered it), the rest in one
     assert_eq!(tap.names(), ["pointer_move"]);
     assert_eq!(tap.of("pointer_move")[0]["dx"], 15);
-    let queue: Vec<&Send> = a.pages.remote.queue.iter().collect();
+    let queue = a.pages.remote.line.waiting();
     assert_eq!(
         queue,
-        [&Send::Move {
+        [Send::Move {
             device: PIXEL.into(),
             dx: 585,
             dy: 0
