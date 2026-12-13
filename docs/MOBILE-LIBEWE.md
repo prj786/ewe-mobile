@@ -100,7 +100,8 @@ app.rs         Mobile (the App): Cx + Pages + Launch + the event Feed; Message; 
                window_closed → api.shutdown(); App::ID "ewe-mobile-next", title "ewe Mobile",
                1040 × 700, no minimum, not remembered
 cx.rs          Cx, what every page shares: api, demo, clock (format::Clock: the zone and the
-               locale; the demo's are Tbilisi and en-US), store, toasts (+ said, for tests),
+               locale; the demo's are Tbilisi and en-US), store, toasts (toast.rs, phase 3;
+               + said, for tests),
                tier, shown (which showing of the page on screen this is); toast/toast_with/fail
                (toast.svelte.js: 4 s, 8 s for a warning, an error or an action); after(d, msg)
 store/mod.rs   Store (state.svelte.js `app`): boot, installed, running, me, devices, device_id,
@@ -129,8 +130,8 @@ store/events   onEvent: one arm per kind into its area; `mine` (the phone in use
 pages/mod.rs   Route (the ten public ids, PAGES order, label, Lucide glyph, needs), the registry
                macro: Pages, PageMsg, Layers (sheet + dialog), open/follow/update/view/layers/
                scene/reset/subscription, demo/demo_scene; visible() (App.svelte's `pages`)
-pages/*.rs     one module per page — devices, phone, notifications at parity; messages,
-               contacts, media, files, screen, apps, remote placeholders for the slices
+pages/*.rs     one module per page (all ten since phase 2; their own submodules:
+               messages/{picker,pill,bleed}, remote/{keys,pad,touch}, apps/flex, screen/mock)
 parts.rs       the page grammar: page (`.scroll > .page`, `--wide`), header
                (`.ewe-headerbar--page`), group (`.group`: the overline section, its action, its
                lead glyph; `.first` after a header), section, well (`.ewe-list`: rows 2 px apart,
@@ -155,6 +156,9 @@ demo.rs        Demo (devmock.js' answers as a Fake; its query per scene, `pre` c
                the clicks, typing and events), base/page_of, scroll_end
 launch.rs      Launch: --page, --shot, --shot-width/height
 trace.rs       start-up marks (EWE_APPS_TRACE=1): main, window, painted
+toast.rs       (phase 3) the window's toaster, 0.2.x's card: words that wrap, the divider, ×
+parts/         (phase 3) face.rs (Avatar.svelte), pane.rs (the two-pane grammar), rich.rs
+               (words in more than one face, glued inside a word)
 ```
 
 ### The Message tree
@@ -186,6 +190,55 @@ Message::Boot | LookAgain | Shot | Painted | Nothing
   a server this process started and only when no scrcpy of ours runs) — `App::window_closed`.
 - **Never the real phone in tests or shots**: the demo is devmock.js as a Fake; shots and
   measurements run on a private bus with `EWE_MOBILE_NO_DAEMON=1`, the stand-in tools first on PATH.
+
+## Architecture (phase 3: one app)
+
+Phase 3 (`int/mobile-phase2`) merged the three slices and turned their local copies into one set
+of parts; the slices' `pages/messages/{face,pane}.rs`, `pages/screen/look.rs`, `files::busy`,
+Phone's own `face` and Media's `load_adb`/`load_windows` are gone. Every page builds from these
+and libewe's components only (`cargo ewe lint`: no raw colour, size or duration).
+
+### The parts (`app/src/parts.rs` and `parts/`, one copy each)
+
+| part | what it is (0.2.x) | used by |
+|---|---|---|
+| `page(wide, blocks)`, `header`, `group(..)…view()` (`.first`, `.action`, `.lead`, `.rows`, `.block`), `section`, `well` | `.scroll > .page`, `.ewe-headerbar--page`, `.group`, `.ewe-section` overline, `.ewe-list` (rows 2 px apart, padding inside the 1 px edge) | every page |
+| `row_of` → `Row` (`.icon`, `.tile`, `.lead`, `.desc`, `.desc_el`, `.title_el`, `.trail`, `.plain`, `.one_line`, `.strong`, `.selected`, `.dim`, `.top`, `.on_press`), `trail_text`, `STRUT` | `.ewe-row--tall` (48/32 px), `.rowbtn`, `.ewe-row__trail` | every page |
+| `note(words)` | `.note` (marks in it drawn: `` `code` ``, `**strong**`) | Phone, Screen, Files, Remote |
+| `empty`, `center`, `picture`, `glyph_box` | `.ewe-empty`, `.center`, a decoded `data:` picture, `.cover--none` | Notifications, Media, Files, Apps, the boot states |
+| `act(words, Paint, size, busy, press)`, `busy_button` | a button the page turns off while its action runs, `.ewe-spinner--sm` before its words (`--on-accent` in a primary one) | Files (Open), Media (Watch here), Screen (Mirror, Pair, Connect) |
+| `alert(tone, glyph, title, body)`, `bullets(items)`, `with_spinner` | `.ewe-alert` with a body of its own (a list, two paragraphs), `.costs` (disc list), words then a spinner | Screen, Remote |
+| `rich::{glue, spans_of, marked, note}` | words in more than one face — `<strong>`, `<code>`, a toast's `**name**`, a message's links — **glued** (U+2060) wherever a face changes inside a word (cosmic-text shapes an all-ASCII word in one run: `(~/.android)`, `debugging**,**`, a link's full stop) | Screen, Remote, toasts, Messages' links |
+| `face::{face, of}` | Avatar.svelte: the contact's photo (asked when it comes on screen: iced `sensor`), initials, a person, people | Phone, Messages, Contacts, New message |
+| `pane::*` (`split`, `one_pane`, `listhead`, `search`, `listnote`, `list_body`, `listfoot`, `head`, `head_text`, `back`, `word_button`, `small_icon`, `selected_row`, `center_empty`) | the two-pane grammar (`.split` one pane below 640 px of pane, `.listhead`, `.convhead`, …) | Messages, Contacts |
+
+Page-only looks stay with their page: `pages/messages/{pill,bleed,picker}.rs` (the composer's
+round-ended box, New message's negative margin, the picker — nobody else uses them), Screen's
+`step_num`, Apps' `flex.rs`, Remote's `keys.rs`/`pad.rs`/`touch.rs`, Files' `ZoneFrame` (the
+dashed drop zone), `Gate`/`Unseen` (the veil, the window-wide drop target). `grid.rs`, `rail.rs`,
+`style.rs` and `format.rs` are shared as in phase 1.
+
+### Shared plumbing (phase 3)
+
+- **Toasts** (`app/src/toast.rs`, not libewe's toaster): 0.2.x's card — as wide as its words up
+  to `panel-lg` (the window less `space-md` a side), **wrapping** onto more lines, the divider
+  and a small ×, the timer line along the bottom; held still in a `--shot`. `cx.toast` /
+  `toast_with` / `fail` as before.
+- **One `dial`** (`store::talk::Msg::Dial`, usable-gated) for Contacts, Messages' head and the
+  rest; **one link look** (`store::screen::load_adb` on the Screen page, `look_adb` elsewhere —
+  it never starts adb's server, review 2) and **one `load_windows`** (Media asks it 800 ms after
+  Watch here opened the screen).
+- **Drops**: the drag area wraps the whole shell; a window-sized drop target lies under it
+  (never drawn), so files dropped on the rail go to the phone too, and the veil shows over the
+  pane wherever the drag is (lead decision).
+- **`Private<T>`** (`store::Private`): what the phone holds or the person types prints
+  `Private(…)` — every message type, the store and every page's state print ids and counts only
+  (`tests/pages.rs` holds it across all ten pages).
+- **The Remote line** (`pages::remote::Line`): one task per call, each waiting its turn on a fair
+  lock; it outlives the page as 0.2.x's promise chain did; the finger is up only once a release
+  went through (review 1).
+- **Tests**: `Tap::slow(cmd, d)` (`Fake::delay`: an answer that comes late, on the paused
+  clock) beside `Tap::hang`; `tests/pages.rs` holds the window across all ten pages.
 
 ## How to add a page (what a phase-2 slice does)
 
@@ -653,10 +706,36 @@ headless cage (pixman, 1280×720) under `dbus-run-session` with a throwaway HOME
 size at the output's top left (`--shot-width/-height`) and `side.py` crops to it. The app's demo is
 devmock.js (`app/src/demo.rs`): the same query per scene, the same `pre`, the same clicks, the clock
 held at the reference's instant. Put the stand-in tools first: `PATH=$PWD/tests/fakebin:$PATH
-scripts/shots.sh target/debug/ewe-mobile-next $S <scene…>` (no scene: every `boot|not|call|missed|
-phone|notifications|devices|welcome` scene of `scenes.md`; ~3 s a shot on the debug build).
+scripts/shots.sh target/debug/ewe-mobile-next $S <scene…>` (no scene: every scene of `scenes.md`, all 178 since phase 3; ~3 s a shot on the debug build;
+SHOT_WAIT=8 for `messages-empty`, `phone-empty`, `not-running`).
 
 ## Measured
+
+**Phase 3, 2026-12-13** — `scripts/measure.sh`, headless cage 1280×720, Ewe Dark, a fixture home
+each, no network (`unshare --net`), a private bus with the stand-in daemon (one paired Pixel 9 in
+reach), every phone-reaching tool refused, `PERF_PAGES=all` (the ten ids handed to the running
+window with `--page`, 2 s apart), 1 warm-up + 5 runs each, back to back on a box at load ~18 (the
+other agents' builds — the Tauri numbers suffer more from it than phase 1's): the Tauri release
+build of this branch (`npm ci && npm run tauri build -- --no-bundle` at `abf9f06`, mobile-core
+inside) against `target/release/ewe-mobile-next` at `abf9f06` (all ten pages; fat LTO,
+opt-level "s", tiny-skia at 3, stripped).
+
+| | Tauri + WebKitGTK (this branch) | ewe-mobile-next (libewe, tiny-skia) |
+|---|---|---|
+| first frame | 672 ms (476–966) | **77 ms** (74–125) |
+| painted (settled look) | 1038 ms (721–1522) | **120 ms** (106–148) |
+| PSS at +5 s | 279.3 MB (ewe-mobile 109.3 + WebKitWebProcess 150.8 + WebKitNetworkProcess 19.2) | **19.3 MB** (one process) |
+| RSS at +5 s | 481.0 MB | 26.1 MB |
+| PSS after all ten pages | 287.3 MB (273.9–288.8) | **20.1 MB** (19.8–20.2) |
+| RSS after all ten pages | 489.1 MB | 26.9 MB |
+| processes | 3 | 1 |
+| binary | 7.0 MB + webkit2gtk-4.1 + gtk3 | 18.5 MB stripped (no WebKit; the ICU data for dates and times compiled in) |
+
+Both builds painted the same pages from the stand-in (`PERF_KEEP` frames: Phone with Send
+clipboard and "Screen link", Messages and Media "turned off for Pixel 9" — the stand-in offers no
+`sms`/`mprisremote` — Apps with the fixture's five apps, Screen's four steps, Devices), and every
+`--page` hand-over reached the running window. Visiting all ten pages costs the libewe window
+0.8 MB of PSS (WebKit: 8 MB).
 
 **Phase 1, 2026-12-13** — `scripts/measure.sh`, headless cage 1280×720, Ewe Dark
 (`…/mobile-port/theme-dark`), a fixture home each, no network (`unshare --net`), a private bus with
@@ -682,34 +761,86 @@ Send clipboard, Clipboard both ways with "Screen link", "Nothing waiting on the 
 of pixels. The after-pages number says little until the slices fill their pages; phase 3 measures
 again.
 
-## Known differences
+## Known differences (final, phase 3)
 
-From `feat/feature-rich`'s page, on purpose (phase 1; the lead's decisions marked):
+Every scene of `scripts/scenes.md` shot in both themes beside `feat/feature-rich`'s page and looked
+at (the per-scene table: `…/scratchpad/mobile-port/int/report.md`: 140 parity, 22 fixed in phase 3,
+16 with a difference below; the largest 9.0 % of pixels). What still differs, deduplicated across
+the slices:
 
+**Intended (decided)**
 - **The ⋯ menus float** under their button, right-aligned (libewe `menu_at`, `Placement::BelowEnd`)
-  — 0.2.x has no CSS for `menu-floating`, so its open menu lies in the row's flow (`devices-menu`).
-  *Lead decision (a), 2026-12-13.*
+  — 0.2.x has no CSS for `menu-floating`, so its open menu lies in the row's flow (`devices-menu`,
+  `apps-menu`). *Lead decision (a).*
+- **The clipboard's look grants nothing** (review 2, *lead decision*): opening Phone or Screen with
+  the link up and phone → here missing says "Not allowed yet." with an **Allow** button (new word;
+  "Try again" stays for a grant that failed); 0.2.x's look granted on the way. Only the Screen
+  page's look may start adb's server (the setup page); Media and Apps look without one; a server is
+  started for actions only.
+- **Files dropped on the rail go to the phone too** (*lead decision*), and the veil shows over the
+  pane wherever the drag is over the window (0.2.x: the same window-wide drop).
+- **Remote's line outlives the page** and the finger is up only once a release went through
+  (review 1) — 0.2.x's chain did the first; the second is a fix.
+- **Fixes of feature-rich behaviour** (review 3–8): an attachment opens only when it is the one
+  asked for; Stop with no serial ends only this window's mirrors, another launch's mirror of an
+  unknown phone is not "Mirroring"; one attachment fetch at a time; Try again only in reach.
 - **No `ewe-theme show` on every focus, no 4 s poll of `user-theme.json`**: libewe's runtime follows
-  `theme-tokens.json` live (repaints within ~200 ms), so App.svelte's `watchTheme` and the back end's
-  `de_prefs`/`theme_tokens` are not called by the libewe app (they stay in mobile-core for the Tauri
-  build).
-- **The phone in use is remembered** in `$XDG_STATE_HOME/ewe-mobile-next/device.json` (was WebKit's
-  localStorage `ewe-mobile.device`, per machine; the same choice, a file the app owns).
-- **The app id is `ewe-mobile-next`** until the switch: the shell's `focusApp`/`entryForClass` won't
-  find it (*lead decision (c)*); its single-instance name is `org.ewe.ewe_mobile_next`.
-- **`--version`** prints 0.2.x's line plus `"toolkit": "libewe …"` (what every libewe app adds).
-- **The welcome's step dots** are the solid accent the reference draws (App.css' own
-  `.welcome__steps .ewe-step__dot` rule sits in a lower cascade layer and never applied), and its
-  sheep is libewe's bold cut (the regular one's strokes fade at 48 px in the software renderer).
-- **A notification's text** is cut after four lines (`max_height` + clip: iced has no
-  `line-clamp`, so there is no "…" at the end of the fourth line).
+  `theme-tokens.json` live, so App.svelte's `watchTheme` and the back end's `de_prefs`/
+  `theme_tokens` are not called by the libewe app.
+- **The phone in use and the Screen options are remembered** in `$XDG_STATE_HOME/<app id>/`
+  (`device.json`, `screen.json`; were WebKit's localStorage `ewe-mobile.device`/`.screen`).
+- **The app id is `ewe-mobile-next`** until the switch (*lead decision (c)*); `--version` adds
+  `"toolkit": "libewe …"`.
+- **The welcome's step dots** are the solid accent the reference draws (a lower cascade layer),
+  and its sheep is libewe's bold cut.
+- **A growing composer keeps the end of the conversation in view** (`messages-composer-long`):
+  0.2.x's list kept its scroll offset and let the composer cover the last message.
+
+**Accepted (the toolkit)**
+- **Text** is rasterised by tiny-skia/cosmic-text, not WebKit: glyphs sit ~1 px higher and
+  antialias differently (most of the 1–3 % of pixels that differ), and run ~2 % wider, so a line
+  near its edge wraps a word earlier ("It usually starts by itself when you sign in." in two
+  lines at 1040). No letter-spacing: the pairing code's six digits are not spread
+  (`screen-pairing*`). No text selection anywhere.
+- **Scrollbars** are iced's, shown while a list overflows (Contacts, New message, the apps grid,
+  a long page), not WebKit's overlay.
+- **Focus rings and carets** show at once on programmatic focus — Unpair's Cancel, New message's
+  field, the composer, Rename (its name shown selected): the headless reference window never had
+  focus.
+- **libewe's slider** draws its fill left of the thumb (Media's position and volume).
+- **A notification's text** is cut after four lines (no `line-clamp`: no "…" on the fourth).
 - **Pictures**: a contact's photo and the album art are cut square when decoded (tiny-skia ignores
-  an image's clip and corner radius: a raster photo in an avatar is square on a real phone — libewe
-  ask); the demo's made-up faces are drawn round in their SVG.
-- **The drop veil** ("Drop to send to {phone}") is not drawn yet (the files + media slice); a drop
-  is taken and sent as in 0.2.x.
+  an image's clip and corner radius — libewe ask 2); the demo's made-up faces are drawn round in
+  their SVG, and the demo's SVG app icons' inner glyphs come out smaller than WebKit draws them
+  (`apps-w560`, demo data only: real icons are PNGs).
+- **A busy primary button's spinner** (Mirror screen while scrcpy starts) is `--on-accent` but not
+  dimmed with the disabled button (`screen-starting`).
+- **New message**: the dialog is ~24 px wider and its field ~4 px taller (libewe's dialog and
+  field).
+- The toast's divider, × and wrap are 0.2.x's (`app/src/toast.rs`); its rise is libewe's motion.
 
 ## Gotchas
+
+Phase 3 (one app):
+- **Three scenes need SHOT_WAIT ≥ 6** (`messages-empty`, `phone-empty`: "no messages" only after
+  the page's 4 s; `not-running`: the boot's ten looks 400 ms apart) — at 4 they show "Reading
+  messages…" / "Connecting to the phone link…".
+- **`.page > .ewe-empty` has `space-lg` over it** in app.css: an Empty that is a block of the page
+  is `parts::page_empty`, not `parts::empty` (Apps' and Screen's states sat 32 px high).
+- **A list's body takes the list's height** (`.split__scroll { flex: 1 }`): an empty list body
+  is `Length::Fill` or the foot rides up under it.
+- **Every adb command that talks to the server starts one** (`adb devices`, `adb mdns services`,
+  `adb pair`): a look must probe the port first (`adb::status_passive`, `ANDROID_ADB_SERVER_PORT`);
+  `tests/apps.sh` runs a stand-in listener so its verbs see a server "up".
+- **iced's flex row gives a `Fill` text everything** and the controls after it nothing: a
+  max-content box (the toast) is measured with `Fill` taken as intrinsic, then laid out at that
+  width (`toast::MaxContent`; libewe's `FitColumn` is crate-private).
+- **A drop target under the shell** (never drawn) makes the whole window take a system drop; the
+  drop look of a target that is hovered would otherwise wash what it covers (`files::Unseen`).
+- **The Runner runs no subscriptions**: a test of something a subscription's drop does (Remote's
+  lift guard) drops the guard by hand; a late answer is `Tap::slow(cmd, d)` (`Fake::delay`), and a
+  task spawned on the runner's runtime needs a sleeping task pushed to let the paused clock run.
+- **`ewe::test::app(..).has_text` matches a whole text**: "Pixel 9 isn’t in reach", not a part.
 
 Phase 1:
 - **`tests/smoke.sh`'s `--adb-status` starts a real adb server** (its `adb start-server` runs whatever
@@ -740,23 +871,162 @@ Phase 1:
 - **libewe's `switch(..).label(..)` draws the label** beside the switch: a row's switch takes no
   label (its row names it; libewe ask: an accessible name without a visible label).
 
-## libewe asks (from phase 1, for the lead)
+## libewe asks (deduplicated, phase 3 — for the lead)
 
-Built app-side for now (libewe stays at `0fa4886`):
+Built app-side for now (libewe stays at `0fa4886`); most are Settings' or Komble's asks too:
 
 1. **switch**: an accessible name without a visible label (`.label()` draws it) — Settings' ask 13.
 2. **image**: a corner radius and a clip tiny-skia honours (a raster photo in a round avatar, an app
-   icon's `primary` corners) — Settings' ask 19; covers are cut square when decoded meanwhile.
-3. **A grid with `align-items: stretch`** (and auto-fill/auto-fit tracks): `grid::Tracks` here,
-   `grid::fill_grid` in Settings.
+   icon's corners) — Settings' ask 19; photos and covers are cut square when decoded meanwhile.
+3. **A grid with `align-items: stretch`** and auto-fill/auto-fit tracks (`grid::Tracks` here,
+   `grid::fill_grid` in Settings).
 4. **side_nav**: a slot between the brand and the items (the plate — the phone in use) and a count
-   badge on the icon in the compact rail; the rail is `rail.rs` meanwhile.
-5. **text**: a line clamp ("the first four lines, then …") — `max_height` + clip meanwhile.
-6. **drag_area**: a system drag *over* the window (enter/leave) for a veil — it reports drops only.
-7. **list well**: rows 2 px apart without dividers (`.ewe-list > * + .ewe-row`), padding inside the
-   edge (`parts::well`) — Settings' ask 3.
-8. **menu_at** with `Placement::BelowEnd` worked as asked; a **status dot** with its ring outside
-   (CSS box-shadow) would let `avatar`'s `Presence` serve the plate.
+   badge on the icon in the compact rail (`rail.rs`).
+5. **text**: a line clamp ("the first four lines, then …").
+6. **drag_area**: a system drag *over* the window (enter/leave) for a veil, and an area-level
+   "take drops anywhere" — meanwhile `Gate` reads `transfer::hovering` per frame and a drop target
+   under the shell (`Unseen`) takes them.
+7. **list well**: rows 2 px apart without dividers, padding inside the edge (`parts::well`) —
+   Settings' ask 3.
+8. **status dot** with its ring outside (CSS box-shadow), so `avatar`'s `Presence` can serve the
+   plate; `menu_at` with `Placement::BelowEnd` works as asked.
+9. **toast**: words that wrap onto more lines (max-content up to `panel-lg`), the divider before ×
+   with or without an action, a small × — and a hold for shots (Settings' ask 15) — `toast.rs`.
+10. **rich text**: a span that starts or ends inside a word keeps its face (cosmic-text 0.15 shapes
+    an all-ASCII word in one run) — `parts::rich::glue` puts U+2060 there meanwhile (an iced /
+    cosmic-text fix upstream would make it go).
+11. **button**: a busy look — disabled with a small spinner before the words (`parts::busy_button`;
+    Settings' ask 10).
+12. **A max-content / fit wrapper** (`FitColumn` is `pub(crate)`): `toast::MaxContent` meanwhile.
+13. **textarea / field**: round ends (the composer's pill, `pill.rs`), a negative side margin for a
+    dialog's list (`bleed.rs`), a dashed edge (Files' drop zone, Settings' ask 11).
+14. **Pointer capture and a key sink**: Remote's pad takes the pointer until the button comes up
+    (`pad.rs`) and its typing box sends keys, not text, to the phone (`keys.rs`).
+15. **Focus**: programmatic focus without a ring until a key is pressed (Settings' ask 17).
+16. **slider**: no fill left of the thumb (a plain track), as 0.2.x drew Media's.
+
+## Review (Fable, phase 3) — what was fixed
+
+A read-only review of the merge (`0524ce6`, frozen at `.wt/mobile-review`): nothing leaks, nothing
+acts on a stale answer, a double click or the wrong phone. Fixed on `int/mobile-phase2`, each with
+a regression test:
+
+| # | finding | fix | commit |
+|---|---|---|---|
+| 1 | MED Remote: a finger held down was not lifted when the page was left with its release still queued (the finger counted as up when the release was *queued*; the queue died with the page); keys typed behind a call that was out were dropped on leaving (0.2.x kept sending) | the line (`pages::remote::Line`) outlives the page: one task per call on a fair lock; the finger is up only when a release is *answered* ok; the lift guard sends one through the line unless one is in it, and once more if that one fails after the page went | `8b883ac` |
+| 2 | MED (lead decision) a status read granted: `clipboard_state` ran `pm grant … READ_LOGS`, `appops set …` and `ewe:clipboard`; every look at the link ran adb commands that start adb's server | `clipboard_state` looks only (`clip::Ask::Look`); the grant is the row's **Allow** (`clipboard_allow`) or a verb that opened the link; `adb::status_passive` probes the server's port before any adb command; a server is started (and stopped with the window) only for actions — mirror, Watch here's mirror, an app here, pair, connect, Allow — and the Screen page's own look (the page that sets the link up: Wireless debugging cannot be found without one) | `1707a74` |
+| 3 | LOW an attachment event opened another requester's file when one was wanted | open only on `name == uid` or a file named after it | `c23b5ab` |
+| 4 | LOW with no serial, Stop killed any mirror in the session; another launch's mirror of unknown phone showed "Mirroring" | Stop with no serial ends only this process's windows; an external mirror counts only when both serials are known and equal | `052c702` |
+| 5 | LOW phone pictures decoded without bounds | `ImageReader` + `Limits` (4096 px a side, the allocation bounded) | `763d01b` |
+| 6 | LOW the C2/C4 housekeeping ran once per `apps`/`devices` event | once per phone per burst (300 ms, the page's appsSoon) | `c781ccc` |
+| 7 | LOW a phone-named path checked on the signal pump (`just_written`) and in `storage_open` (`is_dir`) — a dead mount stalls them | `tokio::fs` on its own task, 5 s at most | `c781ccc` |
+| 8 | LOW gaps: one attachment fetch at a time; `Retry` and the dial usable-gated; non-UTF-8 dropped paths; `scrcpy-apps.json` written in place; Remote's typed text in `{:?}` | per-uid fetch guard, gates; `Api::share_files(&[PathBuf])` straight to `kdc::share_paths`; temp + rename; `Private` for typed/pasted text, a reply, a code, a search, and the typed fields of five pages' state — `tests/pages.rs` holds the privacy test across every page | `c23b5ab`, `c83af86`, `a55a5dc` (`21e8043`: the screen store's `{:?}`) |
+
+Not done (optional, the review's perf notes): the open conversation as a virtual list instead of a
+rebuilt `Column` (`pages/messages.rs`), and the threads' and contacts' search lower-casing every
+row on each frame while a search is typed (`filtered()`) — both only cost while a long thread is
+open or a search is typed.
+
+## Phase 4: the switch — checklist
+
+The merged app is `ewe-mobile-next` beside the Tauri build. The switch makes it `ewe-mobile` in
+the same package with the same contracts (the inventory above). In order (Settings'
+`docs/SETTINGS-LIBEWE.md` "Phase 4" is the model):
+
+**Before**
+
+1. The owner's go — and **the owner's call on the feature-rich features**, which have never met a
+   real phone (the port changed nothing about that): the phone's apps in the screen window (C3′,
+   `--open-app`), smooth mirror sound / Quick response (C11), the clipboard both ways (C9, now
+   with the lead's look-only Allow), Watch here / Watch on phone (C8, the runcommand entry),
+   `--send` / `--send-text` (C7). Ship them, or hold them, before the switch release.
+2. Tag the last Tauri commit **`tauri-final`** (the 0.2.x references and the dev mock are
+   regenerated from it: `scripts/mock-shots.sh`).
+3. A real pass **by the owner on his own phone** (agents never talk to it): every page against the
+   real kdeconnectd; pairing from the welcome; a reply, a message (Sending → sent), an attachment;
+   Media's sliders and Watch here; Files' Open (sshfs), a drop on the rail and on the pane, Send
+   files… (the portal picker); Screen's four steps and Allow; Apps here/on the phone; Remote's pad,
+   hold-to-drag, wheel and typing; the ewe.phone plugin's calls (below). Fix what it finds on a
+   `mobile/real-fixes` branch.
+4. The lead's calls still open: the Screen page's look may start adb's server while the link is
+   not up (review 2); the Allow button's word (new); the two optional perf notes above.
+
+**The names**
+
+- `app/Cargo.toml`: package and `[[bin]]` `ewe-mobile-next` → `ewe-mobile` (the lib stays
+  `ewe_mobile`); `app.rs` `App::ID` `"ewe-mobile-next"` → `"ewe-mobile"` — the Wayland app id =
+  `StartupWMClass=ewe-mobile` (the shell's `focusApp`/`entryForClass`), the single-instance bus
+  name (`org.ewe.ewe_mobile`), the journal tag (`journalctl -t ewe-mobile -p crit`: libewe logs
+  panics under `App::ID`) and the state folder. `App::NAME` stays **`ewe Mobile`**.
+- The state folder moves with the id: `$XDG_STATE_HOME/ewe-mobile-next/{device.json,screen.json}`
+  → `$XDG_STATE_HOME/ewe-mobile/` (only dev boxes have the `-next` one). 0.2.x kept both in WebKit
+  localStorage (`~/.local/share/io.github.prj786.ewe-mobile/`, keys `ewe-mobile.device`,
+  `ewe-mobile.screen`): not carried over — the first start picks the phone as 0.2.x did with none
+  remembered, the Screen options start at their defaults (say so in the release notes, or read
+  the two keys once: lead's call).
+- The scripts and this file's recipes: `target/*/ewe-mobile-next` → `ewe-mobile` (`shot.sh`'s
+  header, `shots.sh`, `measure.sh`); `tests/*.sh`' default binary
+  `src-tauri/target/release/ewe-mobile` → `target/release/ewe-mobile`.
+
+**The package** (`PKGBUILD`)
+
+- `build()`: `cargo build --release --locked -p ewe-mobile` from the workspace root — no `npm ci`,
+  no Tauri CLI (the "never bare cargo build" comment goes). Keep `options=(!lto !debug)`.
+- `package()`: `install -Dm755 target/release/ewe-mobile "$pkgdir/usr/bin/ewe-mobile"`;
+  `packaging/io.github.prj786.ewe-mobile.desktop` (unchanged), `packaging/ewe-mobile.svg`,
+  LICENSE. The PNG icons come from `src-tauri/icons/{32,64,128,256}x*.png` today: move them to
+  `packaging/icons/` first. The Geist and Lucide licences come from `src/assets/` today: the faces
+  are libewe's now (compiled in) — take the licence files from libewe (or move them to
+  `packaging/licenses/`).
+- `depends`: drop `webkit2gtk-4.1`, `gtk3`; add `wayland`, `libxkbcommon` (winit opens them with
+  dlopen, as ewe Files' and ewe Settings' PKGBUILDs list them); keep `kdeconnect`, `sshfs`, the
+  `optdepends` (ewe, ewe-apps, android-tools, scrcpy) and `conflicts=('eep<0.4.1beta')`.
+- `makedepends`: `rust cargo git` (libewe is a git dependency) — no `nodejs`, `npm`.
+- `release.yml`: the Arch container's `pacman -S` list loses `nodejs npm webkit2gtk-4.1 gtk3
+  librsvg`; the `_tag`/`pkgver` rewrite and the release asset's name (ewe-repo's `publish.yml`
+  fetches it by name, opt-in) stay.
+
+**CI** (`.github/workflows/ci.yml`): no WebKit stack, no Node, no "Tauri npm and Rust versions
+agree" step; `rust-cache` on the workspace root; `cargo fmt --all --check`, `cargo clippy
+--workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked` with
+`tests/fakebin` first on PATH, the token lint (`cargo ewe lint` in `app/`), `bash -n PKGBUILD`;
+the private-bus scripts (`tests/{apps,origin,remote,send}.sh`) keep `dbus-daemon python3-dbus
+python3-gi` (and PySide6 for `send.sh`'s Qt round trip).
+
+**What goes, what stays**
+
+- Goes: `src-tauri/` (and the workspace's `exclude`; its dead `pointer.rs` with it), `src/`,
+  `index.html`, `package.json`, `package-lock.json`, `vite.config.js`, `svelte.config.js`,
+  `jsconfig.json`, `tests/*.test.js` (their cases are Rust tests now: `format.test.js` →
+  `store/talk/text.rs` and `format.rs`, `remote.test.js` → `pages/remote/touch.rs`,
+  `watch.test.js` → `store/media/watch.rs`, `apps.test.js` → `pages/apps.rs`),
+  `scripts/{mock-shots.sh,mock-shot.py,vite.mock.config.js}` (the references stay in the scratch
+  folders; regenerate from `tauri-final`). In mobile-core, what only the Tauri build called:
+  `tools::de_prefs`/`theme_tokens`, `adb::screen_args` (with their tests), the commands only
+  `src-tauri/src/commands.rs` wraps.
+- Stays: `crates/mobile-core`, `app/`, `packaging/`, `scripts/{shots.sh,shot.sh,side.py,
+  measure.sh,scenes.md,gen-icons.sh}`, `tests/{*.sh,fakebin,fixtures,standin-*.py}`, `docs/`.
+
+**What ewe, the plugin and the Android app need: nothing.** Same `/usr/bin/ewe-mobile`, the same
+desktop entry, app id `ewe-mobile`, title `ewe Mobile`, the same flags and JSON, the same files
+and classes. Check each caller after the switch: the ewe.phone plugin — `ewe-mobile --page
+phone|messages` (`Phone.qml:282`, `Page.qml:38`) then `Shell.focusApp(["ewe-mobile"])`,
+`entryForClass("ewe-mobile")` (`Page.qml:46`, `Globals.qml`), a phone notification's click
+(`--page notifications`), the bridge's `shutil.which("ewe-mobile")`, `--open-app <pkg> --device
+<id> [--here]` and `--screen --device <id>` (`kdeconnect-bridge.py:552-567`); ewe-apps Files'
+`--status` and `--send` (Send to <phone>); the C4 launcher entries (`Exec=ewe-mobile --open-app
+<pkg>`); the runcommand entry (`ewe-mobile --watch-on-phone --device <id>`) from the phone;
+hyprland.lua's float rule for `ewe-mobile-screen`.
+
+**Stale mentions** (ewe's lane, not this repo): ewe `dotfiles/hypr/hyprland.lua:855` (the comment)
+and `CLAUDE.md:688` still name the `ewe-mobile-app-<package>` class that C3′ removed — no rule
+matches it.
+
+**Vault** (same change): `03-Components` (ewe Mobile: native on libewe, the measured numbers),
+`01-Overview/Roadmap and Status.md` + `Version Ledger.md`, the Decision Index for the intended
+changes under Known differences (the look-only clipboard and the passive adb look; drops on the
+rail; the window-wide toasts' wrap), `Troubleshooting Knowledge.md` (the gotchas below),
+`ewe-facts.json` (ewe-mobile's toolkit); the AGENTS.md line on ewe Mobile; `vault-check.sh` green.
 
 ## Status
 
@@ -786,3 +1056,20 @@ Built app-side for now (libewe stays at `0fa4886`):
   56 ms vs 315, PSS 23.6 MB vs 263.8, and on the real back end (the stand-in daemon) both builds
   paint the same page. Merged `mobile/ref` (`90a8171`,
   `bb06e98`). Phase 2's three slices can start from here (see "Phase 2: the split").
+- 2026-12-13: **phase 2 merged** into `int/mobile-phase2` (`0524ce6`: talk, files + media, screen +
+  apps; 243 tests).
+- 2026-12-13: **phase 3 (integration) done** on `int/mobile-phase2`: one app instead of three
+  slices' copies (`21e8043`: parts::{face,pane,rich}, one busy button, one dial, the screen store's
+  loaders; `abf9f06`: the window's toaster that wraps, one rich-text glue, shots.sh shoots all 178;
+  `b5edb0f`: drops on the rail; `c2494ba`: the page's Empty and the list foot from the shots); the
+  Fable review's eight findings fixed with regression tests (`8b883ac`, `1707a74`, `c23b5ab`,
+  `052c702`, `763d01b`, `c781ccc`, `c83af86`, `a55a5dc` — see "Review"); `tests/pages.rs` (every
+  `--page` hand-over, all ten pages send nothing, privacy across every page, a phone that leaves
+  mid-action on every page, drops on the rail). Shots: all 178 scenes × 2 themes beside the
+  references, every side-by-side looked at (contact sheets, then close crops): 140 parity, 22 fixed
+  in phase 3, 16 known; none worse than the merge's. Measured (above): first frame 77 ms vs 672,
+  PSS 19.3 MB vs 279.3, 20.1 vs 287.3 after all ten pages, 18.5 MB binary. Checks: fmt, clippy
+  `-D warnings`, `cargo test --workspace` (mobile-core 91 + 8 ignored, the app 82 unit + 87 flow +
+  2 command-line), the token lint, `cargo check` in `src-tauri`, `tests/{smoke,apps,origin,remote,
+  send}.sh` on the merged binary with the stand-ins first on PATH. Next: the lead's calls and the
+  owner's (Phase 4 "Before").
