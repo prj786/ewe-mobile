@@ -115,11 +115,14 @@ impl Windows {
             }
         });
         drop(w);
-        if !found && class == SCREEN_CLASS {
-            // the mirror another launch started: our own scrcpy, in this
-            // session (see `adb::mirror_procs`), asked to end like a window
+        // the mirror another launch started: our own scrcpy, in this
+        // session (see `adb::mirror_procs`), asked to end like a window —
+        // only when the phone is known by its serial: with none, nothing
+        // but this process's own windows is stopped (another phone's
+        // scrcpy is never killed, review 4)
+        if let (false, true, Some(want)) = (found, class == SCREEN_CLASS, serial) {
             for (pid, s) in adb::mirror_procs() {
-                if !ours.contains(&pid) && serial.is_none_or(|want| s.as_deref() == Some(want)) {
+                if !ours.contains(&pid) && s.as_deref() == Some(want) {
                     found |= crate::tools::spawn_reaped("kill", &["-TERM", &pid.to_string()]);
                 }
             }
@@ -641,6 +644,50 @@ async fn run(args: &[String]) -> Json {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stop_with_no_serial_kills_nothing_another_launch_started() {
+        // review 4: a mirror another launch started is stopped only when the
+        // phone is known by its serial — with none, it may be another phone's
+        let serial = format!("adb-TEST-review4-{}", std::process::id());
+        let script =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fakebin/scrcpy");
+        let mut child = std::process::Command::new(&script)
+            .arg(format!("--serial={serial}"))
+            .env("SDL_APP_ID", SCREEN_CLASS)
+            .env("FAKE_SCRCPY_SLEEP", "20")
+            .env("FAKE_SCRCPY_LOG", "/dev/null")
+            .spawn()
+            .expect("the stand-in scrcpy");
+        let pid = child.id();
+        let seen = || adb::mirror_procs().iter().any(|(p, _)| *p == pid);
+        for _ in 0..100 {
+            if seen() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(seen(), "the stand-in is a mirror to /proc");
+        let w = Windows::default();
+        assert!(!w.stop(SCREEN_CLASS, None));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(
+            matches!(child.try_wait(), Ok(None)),
+            "an unknown phone's mirror was stopped"
+        );
+        // known by its serial: stopped
+        assert!(w.stop(SCREEN_CLASS, Some(&serial)));
+        for _ in 0..100 {
+            if !matches!(child.try_wait(), Ok(None)) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let ended = !matches!(child.try_wait(), Ok(None));
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(ended);
+    }
 
     fn a(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()

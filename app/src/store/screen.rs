@@ -284,12 +284,21 @@ impl Screen {
     }
 
     /// `view.mirroring`: this phone's mirror is up (by its adb serial when
-    /// both are known: with two phones, the other's mirror is not this one's).
+    /// both are known: with two phones, the other's mirror is not this
+    /// one's). A mirror another launch started counts only when both
+    /// serials are known and the same (review 4: one of unknown serial may
+    /// be another phone's).
     pub fn mirroring(&self) -> bool {
         let serial = self.serial();
         self.windows.iter().any(|w| {
             let ws = w["serial"].as_str().unwrap_or("");
-            w["class"] == SCREEN_CLASS && (ws.is_empty() || serial.is_empty() || ws == serial)
+            let external = w["external"].as_bool().unwrap_or(false);
+            let same = if external {
+                !ws.is_empty() && ws == serial
+            } else {
+                ws.is_empty() || serial.is_empty() || ws == serial
+            };
+            w["class"] == SCREEN_CLASS && same
         })
     }
 
@@ -1169,5 +1178,33 @@ pub fn update(cx: &mut Cx, msg: Msg) -> Task<Message> {
             }
             Task::none()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mirror_of_unknown_serial_another_launch_started_is_not_this_phones() {
+        let mut s = Screen {
+            adb: Some(json!({ "connected": true, "serial": "adb-A" })),
+            ..Screen::default()
+        };
+        // another launch's mirror, its phone unknown: not "Mirroring" (review 4)
+        s.windows = vec![json!({ "class": SCREEN_CLASS, "serial": null, "external": true })];
+        assert!(!s.mirroring());
+        // … another phone's
+        s.windows = vec![json!({ "class": SCREEN_CLASS, "serial": "adb-B", "external": true })];
+        assert!(!s.mirroring());
+        // … this phone's
+        s.windows = vec![json!({ "class": SCREEN_CLASS, "serial": "adb-A", "external": true })];
+        assert!(s.mirroring());
+        // ours (this window opened it): counts while either serial is unknown
+        s.windows = vec![json!({ "class": SCREEN_CLASS, "serial": null })];
+        assert!(s.mirroring());
+        s.adb = None;
+        s.windows = vec![json!({ "class": SCREEN_CLASS, "serial": null, "external": true })];
+        assert!(!s.mirroring());
     }
 }
