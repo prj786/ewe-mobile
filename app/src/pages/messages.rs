@@ -18,8 +18,6 @@
 //! - Opening the page sends nothing to the phone.
 
 pub mod bleed;
-pub mod face;
-pub mod pane;
 pub mod picker;
 pub mod pill;
 
@@ -49,6 +47,7 @@ use crate::cx::Cx;
 use crate::demo::Demo;
 use crate::format::{clock, number_key, snippet, when};
 use crate::pages::{Layers, PageMsg};
+use crate::parts::{face, pane};
 use crate::pic::Pic;
 use crate::store::StoreMsg;
 use crate::store::talk::text::{

@@ -12,7 +12,7 @@
 use ewe::iced::widget::{button as iced_button, column, container, row};
 use ewe::prelude::*;
 use ewe::theme::Text as TextClass;
-use ewe::widget::{Thresholds, avatar, badge, button, icon_button, meter, spinner, switch};
+use ewe::widget::{AvatarSize, Thresholds, badge, button, icon_button, meter, spinner, switch};
 use serde_json::Value;
 
 use crate::app::Message;
@@ -20,8 +20,7 @@ use crate::cx::{Cx, Said};
 use crate::demo::Demo;
 use crate::format::{battery_icon, device_icon, signal_icon, snippet, when};
 use crate::pages::{Layers, PageMsg, Route};
-use crate::parts::{self, group, row_of};
-use crate::pic::Pic;
+use crate::parts::{self, face, group, row_of};
 use crate::store::{StoreMsg, files, media, screen, talk};
 use crate::style;
 
@@ -537,34 +536,6 @@ fn playing<'a>(p: &'a media::Playing, on: bool) -> Element<'a, Message> {
         .view()
 }
 
-/// An avatar (Avatar.svelte): the contact's photo, else their initials,
-/// else a person; a group shows people.
-pub fn face<'a>(cx: &'a Cx, address: &str, group: bool) -> Element<'a, Message> {
-    let s = ewe::theme::tokens().size;
-    let who = cx.store.contact(address);
-    let photo = who
-        .filter(|_| !group)
-        .and_then(|c| cx.store.talk.photos.get(&c.uid))
-        .and_then(Option::as_ref);
-    match photo {
-        Some(Pic::Raster(h)) => avatar("").image(h.clone()).into(),
-        Some(Pic::Vector(h)) => ewe::iced::widget::svg(h.clone())
-            .width(s.control_lg)
-            .height(s.control_lg)
-            .into(),
-        None if group => avatar("").icon("users").into(),
-        None => {
-            let name = who.map_or("", |c| c.name.as_str());
-            let letters = crate::format::initials(name);
-            if letters.is_empty() {
-                avatar("").icon("user").neutral().into()
-            } else {
-                avatar(name).label(letters).into()
-            }
-        }
-    }
-}
-
 /// The Messages column: the four newest threads.
 fn threads<'a>(cx: &'a Cx, on: bool) -> Element<'a, Message> {
     let list = &cx.store.talk.threads;
@@ -586,7 +557,13 @@ fn threads<'a>(cx: &'a Cx, on: bool) -> Element<'a, Message> {
                 row_of(cx.store.title_of(&t.addresses))
                     .one_line()
                     .strong(t.kind == 1 && !t.read)
-                    .lead(face(cx, first, t.addresses.len() > 1))
+                    .lead(face::face(
+                        cx,
+                        face::of(cx, first),
+                        "",
+                        t.addresses.len() > 1,
+                        AvatarSize::Md,
+                    ))
                     .desc(format!(
                         "{you}{}",
                         snippet(&t.body, t.attachments.first().map(|a| a.mime.as_str()))

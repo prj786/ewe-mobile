@@ -14,7 +14,6 @@
 //! "closed" are honest. Opening the page only looks: pairing, connecting,
 //! mirroring and the clipboard's "Try again" are the person's.
 
-pub mod look;
 pub mod mock;
 
 use std::time::Duration;
@@ -29,10 +28,11 @@ use crate::app::Message;
 use crate::cx::Cx;
 use crate::demo::Demo;
 use crate::pages::{Layers, PageMsg};
+use crate::parts::rich::marked;
 use crate::parts::{self, group, row_of};
+use crate::parts::{Paint, act, alert, bullets, with_spinner};
 use crate::store::screen::{self as store, SCREEN_CLASS, ScreenOpts};
 use crate::store::{StoreMsg, screen as screen_store};
-use look::{Paint, act, alert, bullets, marked, step_num, with_spinner};
 
 /// The link looked at again: every 3 s until it is up, every 10 s after.
 const POLL_SETUP: Duration = Duration::from_secs(3); // ewe-lint: allow — Screen.svelte's 3 s
@@ -686,7 +686,7 @@ fn the_link<'a>(
             vec![marked(&link.error, Type::Body, TextClass::Primary).into()],
         ));
     }
-    g.block(look::note(
+    g.block(parts::note(
         "Pairing keys stay with adb (`~/.android`), never in ewe’s settings. ewe Mobile only asks for the six digits.",
     ))
     .view()
@@ -754,6 +754,45 @@ pub fn demo(d: &Demo, cmd: &str, args: &Value) -> Option<Result<Value, String>> 
 
 pub fn demo_scene(d: &mut Demo, scene: &str) {
     mock::scene(d, scene);
+}
+
+/// `.step__num`: a `control-sm` square (the page's `--full` radius names no
+/// token, so it has none), the number — or a check once done; done in
+/// `success`, now in `accent`, else `surface-sunken`.
+fn step_num<'a>(n: u8, done: bool, now: bool) -> Element<'a, Message> {
+    let t = ewe::theme::tokens();
+    let s = &t.size;
+    let inner: Element<'a, Message> = if done {
+        icon("check").class(TextClass::Tone(Tone::Success)).into()
+    } else {
+        ewe::iced::widget::text(n.to_string())
+            .size(s.font_xs)
+            .line_height(ewe::iced::Pixels(s.line_xs))
+            .font(ewe::font::sans(ewe::iced::font::Weight::Semibold))
+            .class(if now {
+                TextClass::Accent
+            } else {
+                TextClass::Secondary
+            })
+            .into()
+    };
+    ewe::iced::widget::container(inner)
+        .center(s.control_sm)
+        .class(ewe::theme::Container::custom(move |th: &ewe::Theme| {
+            let c = th.colors();
+            let bg = if done {
+                c.success_subtle
+            } else if now {
+                c.accent_subtle
+            } else {
+                c.surface_sunken
+            };
+            ewe::iced::widget::container::Style {
+                background: Some(ewe::theme::bg(bg)),
+                ..ewe::iced::widget::container::Style::default()
+            }
+        }))
+        .into()
 }
 
 #[cfg(test)]

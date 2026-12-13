@@ -6,13 +6,11 @@
 //! once, the phone's report after it) and `watchHere` (C8: one at a time, its
 //! answer — the `--watch-here` JSON — read by [`watch`] as one toast).
 //!
-//! The Media page reads the debugging link (`loadAdb`: is the screen link up,
-//! so a non-YouTube player can be watched here) and, after Watch here opened
-//! the phone's screen, the mirror windows (`loadWindows`). Those two are the
-//! screen + apps slice's in state.svelte.js; [`load_adb`] and
-//! [`load_windows`] are the smallest copies that write the same shared fields
-//! (`store.screen.adb`, `store.screen.windows`) until the merge points them
-//! at `store::screen`'s.
+//! The Media page reads the debugging link (`store::screen::load_adb`: is
+//! the screen link up, so a non-YouTube player can be watched here) and,
+//! 800 ms after Watch here opened the phone's screen, the mirror windows
+//! (`store::screen::load_windows`) — the screen store's, as in
+//! state.svelte.js.
 
 use std::time::Duration;
 
@@ -21,7 +19,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::app::Message;
-use crate::cx::{Cx, Said, after};
+use crate::cx::{Cx, after};
 use crate::pic::{Pic, decode_square};
 
 pub mod watch;
@@ -131,14 +129,6 @@ pub enum Msg {
         phone: String,
         r: Result<Value, String>,
     },
-    /// `loadAdb()` (the Media page's: is the screen link up?).
-    AdbLoaded {
-        device: String,
-        r: Result<Value, String>,
-    },
-    /// `loadWindows()`, after Watch here opened the screen.
-    Windows,
-    WindowsLoaded(Result<Value, String>),
 }
 
 /// Privacy: a title, a player's words or the phone's link never reach a log —
@@ -171,13 +161,6 @@ impl std::fmt::Debug for Msg {
                 .field("n", n)
                 .field("ok", &r.is_ok())
                 .finish_non_exhaustive(),
-            Msg::AdbLoaded { device, r } => f
-                .debug_struct("AdbLoaded")
-                .field("device", device)
-                .field("ok", &r.is_ok())
-                .finish(),
-            Msg::Windows => f.write_str("Windows"),
-            Msg::WindowsLoaded(r) => f.debug_tuple("WindowsLoaded").field(&r.is_ok()).finish(),
         }
     }
 }
@@ -241,31 +224,6 @@ pub fn adb_ready(cx: &Cx) -> Option<bool> {
         .adb
         .as_ref()
         .map(|a| a["connected"].as_bool().unwrap_or(false))
-}
-
-/// `loadAdb()`: the debugging link of the phone in use, into the shared
-/// `store.screen.adb` (a failed look reads as "no link", with its words).
-pub fn load_adb(cx: &mut Cx) -> Task<Message> {
-    let device = cx.device_id();
-    if device.is_empty() {
-        return Task::none();
-    }
-    let api = cx.api.clone();
-    let d = device.clone();
-    Task::perform(async move { api.adb_status(&d).await }, move |r| {
-        m(Msg::AdbLoaded {
-            device: device.clone(),
-            r,
-        })
-    })
-}
-
-/// `loadWindows()`: the mirror windows, and a toast for one that died.
-pub fn load_windows(cx: &Cx) -> Task<Message> {
-    let api = cx.api.clone();
-    Task::perform(async move { api.windows_state().await }, |r| {
-        m(Msg::WindowsLoaded(r))
-    })
 }
 
 fn set(cx: &mut Cx, what: Set) -> Task<Message> {
@@ -372,7 +330,12 @@ pub fn update(cx: &mut Cx, msg: Msg) -> Task<Message> {
                     cx.toast(words, tone);
                     let mine = device == cx.store.device_id;
                     match v["via"].as_str() {
-                        Some("screen") => after(WINDOWS_AFTER, m(Msg::Windows)),
+                        Some("screen") => after(
+                            WINDOWS_AFTER,
+                            Message::Store(super::StoreMsg::Screen(
+                                super::screen::Msg::LoadWindows,
+                            )),
+                        ),
                         // the phone paused
                         Some("web") if mine => soon(cx),
                         _ => Task::none(),
@@ -384,37 +347,5 @@ pub fn update(cx: &mut Cx, msg: Msg) -> Task<Message> {
                 }
             }
         }
-        Msg::AdbLoaded { device, r } => {
-            if device == cx.store.device_id {
-                cx.store.screen.adb = Some(r.unwrap_or_else(|e| {
-                    json!({ "tools": { "adb": false, "scrcpy": false }, "paired": false, "connected": false, "error": e })
-                }));
-                cx.store.screen.adb_at = crate::format::now_ms(cx.demo);
-            }
-            Task::none()
-        }
-        Msg::Windows => load_windows(cx),
-        Msg::WindowsLoaded(Ok(st)) => {
-            cx.store.screen.windows = st["windows"].as_array().cloned().unwrap_or_default();
-            for d in st["died"].as_array().into_iter().flatten() {
-                let ok = d["ok"].as_bool().unwrap_or(false);
-                let words = d["words"].as_str().unwrap_or("");
-                if !ok || !words.is_empty() {
-                    let title = d["title"].as_str().unwrap_or("");
-                    let tail = if words.is_empty() {
-                        ".".to_string()
-                    } else {
-                        format!(": {words}")
-                    };
-                    cx.toast(
-                        format!("**{title}** closed{tail}"),
-                        if ok { Said::Info } else { Said::Warning },
-                    );
-                }
-            }
-            Task::none()
-        }
-        // the page keeps what it had
-        Msg::WindowsLoaded(Err(_)) => Task::none(),
     }
 }

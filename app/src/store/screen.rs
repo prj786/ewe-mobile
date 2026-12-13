@@ -90,7 +90,7 @@ fn opts_read() -> ScreenOpts {
 }
 
 /// One app of the phone (C2 row).
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Clone, Deserialize, Default)]
 #[serde(default)]
 pub struct PhoneApp {
     pub package: String,
@@ -101,6 +101,18 @@ pub struct PhoneApp {
     pub icon_url: String,
     #[serde(skip)]
     pub icon: Option<Pic>,
+}
+
+/// Privacy: an app prints its package (its id) only — never its icon (a
+/// `data:` URL) or the name the phone gave it.
+impl std::fmt::Debug for PhoneApp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PhoneApp")
+            .field("package", &self.package)
+            .field("sys", &self.sys)
+            .field("icon", &self.icon.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 /// `app.apps`.
@@ -288,14 +300,25 @@ impl Screen {
 }
 
 /// The apps answer, icons decoded.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct AppsAnswer {
     pub source: String,
     pub list: Vec<PhoneApp>,
     pub updated: i64,
 }
 
-#[derive(Debug, Clone)]
+/// Privacy: where the list came from and how long it is.
+impl std::fmt::Debug for AppsAnswer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AppsAnswer")
+            .field("source", &self.source)
+            .field("apps", &self.list.len())
+            .field("updated", &self.updated)
+            .finish()
+    }
+}
+
+#[derive(Clone)]
 pub enum Msg {
     /// `loadApps()`.
     LoadApps,
@@ -377,6 +400,98 @@ pub enum Msg {
     },
     /// The Screen page's options, read from the state folder.
     OptsLoaded(ScreenOpts),
+}
+
+/// Privacy: what the phone holds (its apps' names and icons, the link's
+/// answer, an app's name in a toast) never reaches a log — the variant and
+/// what identifies the answer only.
+impl std::fmt::Debug for Msg {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let ok = |r: bool| if r { "ok" } else { "err" };
+        match self {
+            Msg::LoadApps => f.write_str("LoadApps"),
+            Msg::AppsLoaded { device, seq, r } | Msg::ScrcpyLoaded { device, seq, r } => f
+                .debug_struct(if matches!(self, Msg::AppsLoaded { .. }) {
+                    "AppsLoaded"
+                } else {
+                    "ScrcpyLoaded"
+                })
+                .field("device", device)
+                .field("seq", seq)
+                .field("apps", &r.as_ref().map(|a| a.list.len()).map_err(|_| ()))
+                .finish(),
+            Msg::AppsSoon(n) => f.debug_tuple("AppsSoon").field(n).finish(),
+            Msg::Launcher(r) => f.debug_tuple("Launcher").field(&r.as_ref().ok()).finish(),
+            Msg::LoadClip(again) => f.debug_tuple("LoadClip").field(again).finish(),
+            Msg::ClipLoaded {
+                device,
+                seq,
+                share,
+                again,
+                r,
+            } => f
+                .debug_struct("ClipLoaded")
+                .field("device", device)
+                .field("seq", seq)
+                .field("share", share)
+                .field("again", again)
+                .field("r", &ok(r.is_ok()))
+                .finish(),
+            Msg::AutoShare(on) => f.debug_tuple("AutoShare").field(on).finish(),
+            Msg::AutoShared { was, on, r } => f
+                .debug_struct("AutoShared")
+                .field("was", was)
+                .field("on", on)
+                .field("r", &ok(r.is_ok()))
+                .finish(),
+            Msg::LoadKeyboard => f.write_str("LoadKeyboard"),
+            Msg::KeyboardLoaded { device, r } => f
+                .debug_struct("KeyboardLoaded")
+                .field("device", device)
+                .field("r", &r.as_ref().ok())
+                .finish(),
+            Msg::LoadAdb => f.write_str("LoadAdb"),
+            Msg::AdbLoaded { device, seq, r } => f
+                .debug_struct("AdbLoaded")
+                .field("device", device)
+                .field("seq", seq)
+                .field("r", &ok(r.is_ok()))
+                .finish(),
+            Msg::LoadWindows => f.write_str("LoadWindows"),
+            Msg::WindowsLoaded { seq, r } => f
+                .debug_struct("WindowsLoaded")
+                .field("seq", seq)
+                .field("r", &ok(r.is_ok()))
+                .finish(),
+            Msg::AppsRefreshed(r) => f
+                .debug_tuple("AppsRefreshed")
+                .field(&ok(r.is_ok()))
+                .finish(),
+            Msg::OfferTools => f.write_str("OfferTools"),
+            Msg::ToolsOffered(r) => f
+                .debug_tuple("ToolsOffered")
+                .field(&r.as_ref().ok())
+                .finish(),
+            Msg::Started(r) => f.debug_tuple("Started").field(&r.as_ref().ok()).finish(),
+            Msg::StopWindow(class) => f.debug_tuple("StopWindow").field(class).finish(),
+            Msg::Stopped { class, .. } => f
+                .debug_struct("Stopped")
+                .field("class", class)
+                .finish_non_exhaustive(),
+            Msg::AppOpened { r, .. } => f
+                .debug_struct("AppOpened")
+                .field("r", &ok(r.is_ok()))
+                .finish_non_exhaustive(),
+            Msg::SetLauncher(on) => f.debug_tuple("SetLauncher").field(on).finish(),
+            Msg::LauncherSet { was, on, r } => f
+                .debug_struct("LauncherSet")
+                .field("was", was)
+                .field("on", on)
+                .field("r", &ok(r.is_ok()))
+                .finish(),
+            Msg::OptsLoaded(o) => f.debug_tuple("OptsLoaded").field(o).finish(),
+        }
+    }
 }
 
 fn m(msg: Msg) -> Message {

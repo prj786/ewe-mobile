@@ -10,6 +10,13 @@
 //!   list well of rows 2px apart ([`well`]), or any blocks.
 //! - [`Row`]: a lead (a glyph tile, an avatar, an app icon), the title and
 //!   a line under it, the trail; 48px tall (`ewe-row--tall`), 32 plain.
+//! - [`act`] / [`busy_button`]: a button the page turns off while its action
+//!   runs, a small spinner before its words; [`alert`] with a body of its own
+//!   (a list: [`bullets`]); [`with_spinner`].
+//! - [`rich`]: words in more than one face (`<strong>`, `<code>`, a toast's
+//!   `**name**`, links), glued where a face changes inside a word.
+//! - [`face`]: Avatar.svelte (a contact's photo, initials, a person, people).
+//! - [`pane`]: the two-pane grammar of Messages and Contacts.
 
 use ewe::focus::{Ring, focusable};
 use ewe::iced::widget::{
@@ -19,11 +26,15 @@ use ewe::iced::{Pixels, widget::Id};
 use ewe::prelude::*;
 use ewe::theme::{Button as BtnClass, Container, Text as TextClass};
 use ewe::typography::apply;
-use ewe::widget::{ellipsis, empty_state};
+use ewe::widget::{SpinnerTone, ellipsis, empty_state, spinner};
 
 use crate::app::Message;
 use crate::pic::Pic;
 use crate::style;
+
+pub mod face;
+pub mod pane;
+pub mod rich;
 
 /// iced has no min-height: a row's minimum height is a strut this wide
 /// beside its content (iced_widget 0.14 drops a spacer with a zero side).
@@ -223,10 +234,15 @@ pub fn well<'a>(rows: Vec<Element<'a, Message>>) -> Element<'a, Message> {
     .into()
 }
 
-/// `.note`: a line of help under a group.
+/// `.note`: a line of help under a group (`**strong**` and `` `code` ``
+/// in it are drawn as such: [`rich::note`]).
 pub fn note<'a>(words: impl Into<String>) -> Element<'a, Message> {
+    let words: String = words.into();
+    if rich::has_marks(&words) {
+        return rich::note(&words);
+    }
     let s = ewe::theme::tokens().size;
-    container(styled(Type::Caption, words.into()).class(TextClass::Muted))
+    container(styled(Type::Caption, words).class(TextClass::Muted))
         .padding(Padding::from([0.0, s.space_s]))
         .width(Length::Fill)
         .into()
@@ -534,20 +550,141 @@ pub fn glyph_box<'a>(name: &'a str, side: f32, radius: f32) -> Element<'a, Messa
         .into()
 }
 
-/// A page that is not ported yet: its title and a plain note (the phase-2
-/// slices replace these).
-pub fn placeholder<'a>(r: crate::pages::Route) -> Element<'a, Message> {
-    page(
-        false,
-        vec![
-            header(r.label(), "", None),
-            well(vec![empty(
-                r.info().icon,
-                "Not here yet",
-                "This page comes in a later step of the libewe port.",
-                None,
-                true,
-            )]),
-        ],
-    )
+/// The variants a busy button is drawn in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Paint {
+    Primary,
+    Secondary,
+}
+
+/// A button the page turns off while its action runs (`disabled={busy}`, a
+/// `.ewe-spinner--sm` before its words) — or, when it is not busy, the
+/// button itself.
+pub fn act<'a>(
+    words: &'a str,
+    paint: Paint,
+    size: ControlSize,
+    busy: bool,
+    press: Option<Message>,
+) -> Element<'a, Message> {
+    if busy {
+        return busy_button(words, paint, size);
+    }
+    let b = ewe::widget::button(words).size(size).on_press_maybe(press);
+    match paint {
+        Paint::Primary => b.primary().into(),
+        Paint::Secondary => b.into(),
+    }
+}
+
+/// The busy look of [`act`]: the variant's disabled look, a small spinner
+/// (`--neutral` in a secondary button, `--on-accent` in a primary one), the
+/// words. libewe's `loading` keeps a button's look at rest; 0.2.x showed it
+/// off (Open while the storage mounts, Watch here while it moves, Mirror
+/// screen while scrcpy starts, Pair, Connect).
+pub fn busy_button<'a>(words: &'a str, paint: Paint, size: ControlSize) -> Element<'a, Message> {
+    let m = size.button();
+    let label = text(words)
+        .size(m.font_size)
+        .line_height(Pixels(m.line_height))
+        .font(ewe::font::sans(ewe::iced::font::Weight::Medium))
+        .wrapping(text::Wrapping::None);
+    let tone = match paint {
+        Paint::Primary => SpinnerTone::OnAccent,
+        Paint::Secondary => SpinnerTone::Neutral,
+    };
+    let content = row![spinner().size(IconSize::Sm).tone(tone), label]
+        .spacing(m.gap)
+        .align_y(Alignment::Center);
+    // no on_press: the button's own disabled look
+    iced_button(container(content).center_y(Length::Fill))
+        .padding(Padding::from([0.0, m.padding_x]))
+        .height(m.height)
+        .class(match paint {
+            Paint::Primary => BtnClass::Primary,
+            Paint::Secondary => BtnClass::Secondary,
+        })
+        .into()
+}
+
+/// Inline: the words, then a small spinner after them.
+pub fn with_spinner<'a>(words: Element<'a, Message>) -> Element<'a, Message> {
+    let s = ewe::theme::tokens().size;
+    IcedRow::new()
+        .push(words)
+        .push(spinner().size(IconSize::Sm).tone(SpinnerTone::Neutral))
+        .spacing(s.space_xs)
+        .align_y(Alignment::End)
+        .into()
+}
+
+/// `.ewe-alert.ewe-alert--<tone>` with a body of its own: the glyph in the
+/// tone, the title (medium, in the tone) and any blocks under it,
+/// `space-xxs` apart (a list, two paragraphs — libewe's `inline_alert`
+/// takes one line of description).
+pub fn alert<'a>(
+    tone: Tone,
+    glyph: &'a str,
+    title: impl Into<String>,
+    body: Vec<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    let t = ewe::theme::tokens();
+    let s = &t.size;
+    let bw = t.shape.border_1;
+    let ink = TextClass::Tone(tone);
+    let mut col = Column::new().spacing(s.space_xxs).width(Length::Fill);
+    col = col.push(
+        styled(Type::Body, title.into())
+            .font(ewe::font::sans(ewe::iced::font::Weight::Medium))
+            .class(ink),
+    );
+    for b in body {
+        col = col.push(b);
+    }
+    let glyph = container(icon(glyph).class(ink)).padding(Padding {
+        top: bw,
+        ..Padding::ZERO
+    });
+    // CSS borders take room (border-box); iced's do not
+    container(row![glyph, col].spacing(s.space_s))
+        .padding(Padding::from([s.space_s + bw, s.space_s + s.space_xs + bw]))
+        .width(Length::Fill)
+        .class(Container::Alert(tone))
+        .into()
+}
+
+/// `.costs`: a disc before each item (`list-style: disc` in the list's
+/// `space-md` of padding), the items `space-xxs` apart; the words marked
+/// ([`rich::marked`]).
+pub fn bullets<'a>(items: &[&str]) -> Element<'a, Message> {
+    let t = ewe::theme::tokens();
+    let s = &t.size;
+    // the body's disc: 5 px, on the first line's middle
+    let side = s.space_xs + t.shape.border_1;
+    let pad = Padding {
+        top: (s.line_md - side) / 2.0,
+        left: s.space_xxs,
+        ..Padding::ZERO
+    };
+    let rows = items.iter().map(|w| {
+        let disc = container(space().width(side).height(side)).class(Container::custom(
+            |th: &ewe::Theme| container::Style {
+                background: Some(ewe::theme::bg(th.colors().text_primary)),
+                border: ewe::iced::Border {
+                    radius: th.tokens().shape.full.into(),
+                    ..ewe::iced::Border::default()
+                },
+                ..container::Style::default()
+            },
+        ));
+        row![
+            container(disc).padding(pad).width(s.space_md),
+            rich::marked(w, Type::Body, TextClass::Primary),
+        ]
+        .into()
+    });
+    Column::with_children(rows)
+        .spacing(s.space_xxs)
+        .width(Length::Fill)
+        .into()
 }

@@ -16,7 +16,8 @@ use ewe::app::{App, Core};
 use ewe_mobile::demo::Demo;
 use ewe_mobile::launch::Launch;
 use ewe_mobile::pages::{PageMsg, Route, files as files_page, media as media_page};
-use ewe_mobile::store::{StoreMsg, files, media};
+use ewe_mobile::store::talk::{self, Private};
+use ewe_mobile::store::{StoreMsg, files, media, screen};
 use ewe_mobile::{Message, Mobile};
 use serde_json::json;
 
@@ -30,6 +31,11 @@ fn files_msg(m: files_page::Msg) -> Message {
 
 fn store_files(m: files::Msg) -> Message {
     Message::Store(StoreMsg::Files(m))
+}
+
+/// The one `dial` (the talk store's: Contacts, Messages' head, Files).
+fn dial(number: &str) -> Message {
+    Message::Store(StoreMsg::Talk(talk::Msg::Dial(Private(number.into()))))
 }
 
 /// The window on `scene`'s answers, started, on `page`, the calls so far
@@ -373,11 +379,13 @@ fn watch_here_needs_the_screen_link_for_anything_but_youtube() {
 fn a_late_answer_never_lands_on_another_phone() {
     let (_tap, mut a, mut run, core) = on("phone", Route::Media);
     // the link of a phone no longer in use
+    let seq = a.cx.store.screen.adb_seq;
     run.send(
         &mut a,
         &core,
-        Message::Store(StoreMsg::Media(media::Msg::AdbLoaded {
+        Message::Store(StoreMsg::Screen(screen::Msg::AdbLoaded {
             device: "mock_tab".into(),
+            seq,
             r: Ok(json!({ "connected": false })),
         })),
     );
@@ -700,11 +708,7 @@ fn received_files_open_here_or_in_their_folder() {
 #[test]
 fn a_number_is_made_ready_in_the_phones_dialler() {
     let (tap, mut a, mut run, core) = on("phone", Route::Phone);
-    run.send(
-        &mut a,
-        &core,
-        store_files(files::Msg::Dial("+1 202 555 0101".into())),
-    );
+    run.send(&mut a, &core, dial("+1 202 555 0101"));
     run.settle(&mut a, &core, SOON);
     assert_eq!(
         tap.of("dial"),
@@ -715,11 +719,7 @@ fn a_number_is_made_ready_in_the_phones_dialler() {
         Some("**Nino Abashidze** is ready in the phone’s dialler")
     );
     tap.answer("dial", Err(String::new()));
-    run.send(
-        &mut a,
-        &core,
-        store_files(files::Msg::Dial("+1 202 555 0199".into())),
-    );
+    run.send(&mut a, &core, dial("+1 202 555 0199"));
     run.settle(&mut a, &core, SOON);
     assert_eq!(said(&a), Some("Couldn’t open the phone’s dialler."));
 }
@@ -728,7 +728,7 @@ fn a_number_is_made_ready_in_the_phones_dialler() {
 fn what_is_sent_and_dialled_never_reaches_a_log() {
     let logged = format!(
         "{:?} {:?} {:?}",
-        store_files(files::Msg::Dial("+1 202 555 0101".into())),
+        dial("+1 202 555 0101"),
         files_msg(files_page::Msg::Text("the gate code".into())),
         Message::Store(StoreMsg::Media(media::Msg::Watched {
             device: "mock_pixel".into(),

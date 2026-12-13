@@ -7,8 +7,8 @@
 //! end, one at a time), `sendFiles` (files dropped on the window:
 //! `cx.api.offer(paths)` first, as the Tauri build's DragDrop handler did),
 //! `sendText`'s words ([`text_sent`]: the Files page holds the line and its
-//! busy flag), `dial`, and the `received` and `storage` events.
-//! (`copyText` is the talk slice's: `docs/MOBILE-LIBEWE.md`, "Phase 2".)
+//! busy flag), and the `received` and `storage` events. (`dial` and
+//! `copyText` are the talk store's: one each for the window.)
 
 use ewe::prelude::*;
 use serde_json::Value;
@@ -94,15 +94,9 @@ pub enum Msg {
     /// sends only what was offered.
     Dropped(Vec<std::path::PathBuf>),
     Sent(Result<usize, String>),
-    /// `dial(number)`: the number ready in the phone's dialler.
-    Dial(String),
-    Dialled {
-        number: String,
-        r: Result<(), String>,
-    },
 }
 
-/// Privacy: a number dialled, the files dropped and the paths received never
+/// Privacy: the files dropped and the paths received never
 /// reach a log — the variant and what identifies the answer only.
 impl std::fmt::Debug for Msg {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -130,11 +124,6 @@ impl std::fmt::Debug for Msg {
             Msg::Picked(r) => f.debug_tuple("Picked").field(&r.is_ok()).finish(),
             Msg::Dropped(p) => f.debug_tuple("Dropped").field(&p.len()).finish(),
             Msg::Sent(r) => f.debug_tuple("Sent").field(&r.is_ok()).finish(),
-            Msg::Dial(_) => f.write_str("Dial"),
-            Msg::Dialled { r, .. } => f
-                .debug_struct("Dialled")
-                .field("ok", &r.is_ok())
-                .finish_non_exhaustive(),
         }
     }
 }
@@ -313,35 +302,6 @@ pub fn update(cx: &mut Cx, msg: Msg) -> Task<Message> {
         }
         Msg::Sent(Err(e)) => {
             cx.fail(&e, "Couldn’t send those files.");
-            Task::none()
-        }
-        Msg::Dial(number) => {
-            let api = cx.api.clone();
-            let device = cx.device_id();
-            Task::perform(
-                {
-                    let number = number.clone();
-                    async move { api.dial(&device, &number).await }
-                },
-                move |r| {
-                    m(Msg::Dialled {
-                        number: number.clone(),
-                        r,
-                    })
-                },
-            )
-        }
-        Msg::Dialled { number, r } => {
-            match r {
-                Ok(()) => {
-                    let who = cx.store.name_of(&number);
-                    cx.toast(
-                        format!("**{who}** is ready in the phone’s dialler"),
-                        Said::Success,
-                    );
-                }
-                Err(e) => cx.fail(&e, "Couldn’t open the phone’s dialler."),
-            }
             Task::none()
         }
     }

@@ -131,7 +131,7 @@ pub fn follow(st: &mut State, cx: &mut Cx) -> Task<Message> {
         && st.adb_for != device
     {
         st.adb_for = device;
-        return media::load_adb(cx);
+        return crate::store::screen::load_adb(cx);
     }
     Task::none()
 }
@@ -401,11 +401,15 @@ fn player<'a>(st: &'a State, cx: &'a Cx, p: &'a Playing, on: bool) -> Element<'a
     let ready = media::adb_ready(cx).unwrap_or(false);
     if on && watch::can_watch_here(Some(p), ready) {
         let b: Element<'a, Message> = if cx.store.media.watching.is_some() {
-            super::files::busy(if youtube {
-                "Finding the video…"
-            } else {
-                "Opening the screen…"
-            })
+            parts::busy_button(
+                if youtube {
+                    "Finding the video…"
+                } else {
+                    "Opening the screen…"
+                },
+                parts::Paint::Secondary,
+                ControlSize::Md,
+            )
         } else {
             button("Watch here")
                 .icon("monitor-play")
