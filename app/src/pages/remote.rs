@@ -2,6 +2,8 @@
 //! slice ports it (`docs/MOBILE-LIBEWE.md`, "Phase 2: the split"). Opening
 //! it sends nothing to the phone.
 
+pub mod touch;
+
 use ewe::prelude::*;
 use serde_json::Value;
 
