@@ -642,11 +642,94 @@ frame 1.6 s, painted 1.9 s, PSS 224 MB over ewe-mobile + WebKitWebProcess + WebK
 both `--page` hand-overs reached the window (Messages: "turned off" — the stand-in offers no `sms`;
 Apps: the fixture's five apps). The real numbers are phase 3's, with a Tauri build at `649c9f1`.
 
+**The app's shots (phase 1, `scripts/shot.sh` + `shots.sh`).** Each `--shot=<scene>` runs in a
+headless cage (pixman, 1280×720) under `dbus-run-session` with a throwaway HOME and runtime dir,
+`env -i`, `EWE_MOBILE_NO_DAEMON=1`, `TZ=Asia/Tbilisi`, `LANG=en_US.UTF-8` and
+`LIBEWE_SCHEME=ewe-<theme>` (libewe's built-in scheme; the `-a11y` scenes read an
+`ewe-theme build` tokens file with every accessibility mode on); the root is laid out at the scene's
+size at the output's top left (`--shot-width/-height`) and `side.py` crops to it. The app's demo is
+devmock.js (`app/src/demo.rs`): the same query per scene, the same `pre`, the same clicks, the clock
+held at the reference's instant. Put the stand-in tools first: `PATH=$PWD/tests/fakebin:$PATH
+scripts/shots.sh target/debug/ewe-mobile-next $S <scene…>` (no scene: every `boot|not|call|missed|
+phone|notifications|devices|welcome` scene of `scenes.md`; ~3 s a shot on the debug build).
+
 ## Measured
 
 ## Known differences
 
+From `feat/feature-rich`'s page, on purpose (phase 1; the lead's decisions marked):
+
+- **The ⋯ menus float** under their button, right-aligned (libewe `menu_at`, `Placement::BelowEnd`)
+  — 0.2.x has no CSS for `menu-floating`, so its open menu lies in the row's flow (`devices-menu`).
+  *Lead decision (a), 2026-12-13.*
+- **No `ewe-theme show` on every focus, no 4 s poll of `user-theme.json`**: libewe's runtime follows
+  `theme-tokens.json` live (repaints within ~200 ms), so App.svelte's `watchTheme` and the back end's
+  `de_prefs`/`theme_tokens` are not called by the libewe app (they stay in mobile-core for the Tauri
+  build).
+- **The phone in use is remembered** in `$XDG_STATE_HOME/ewe-mobile-next/device.json` (was WebKit's
+  localStorage `ewe-mobile.device`, per machine; the same choice, a file the app owns).
+- **The app id is `ewe-mobile-next`** until the switch: the shell's `focusApp`/`entryForClass` won't
+  find it (*lead decision (c)*); its single-instance name is `org.ewe.ewe_mobile_next`.
+- **`--version`** prints 0.2.x's line plus `"toolkit": "libewe …"` (what every libewe app adds).
+- **The welcome's step dots** are the solid accent the reference draws (App.css' own
+  `.welcome__steps .ewe-step__dot` rule sits in a lower cascade layer and never applied), and its
+  sheep is libewe's bold cut (the regular one's strokes fade at 48 px in the software renderer).
+- **A notification's text** is cut after four lines (`max_height` + clip: iced has no
+  `line-clamp`, so there is no "…" at the end of the fourth line).
+- **Pictures**: a contact's photo and the album art are cut square when decoded (tiny-skia ignores
+  an image's clip and corner radius: a raster photo in an avatar is square on a real phone — libewe
+  ask); the demo's made-up faces are drawn round in their SVG.
+- **The drop veil** ("Drop to send to {phone}") is not drawn yet (the files + media slice); a drop
+  is taken and sent as in 0.2.x.
+
 ## Gotchas
+
+Phase 1:
+- **`tests/smoke.sh`'s `--adb-status` starts a real adb server** (its `adb start-server` runs whatever
+  `adb` is on PATH, with the test's throwaway HOME): run it as `PATH=$PWD/tests/fakebin:$PATH
+  tests/smoke.sh <binary>`. It happened once in this phase (killed by pid at once); every script of
+  the port puts `tests/fakebin` first.
+- **A demo event sent before the boot is lost**: an event's `mine` (`device == app.deviceId`) is
+  false until the devices are read. The demo sends its scripted moments (`call=1`, the received
+  file) with the scene's steps, 600 ms on — never from `listen`.
+- **CSS grid's `align-items: stretch`** has no iced equivalent: `Fill` heights in a `Shrink` row
+  collapse to nothing. `grid::Tracks` lays a row's cells out twice (natural, then all at the
+  tallest); a cell that should fill keeps `Shrink` and is forced by its limits' minimum, its content
+  centred by a `container(..).align_y(Center)` (also Shrink).
+- **iced borders take no room; CSS's do** (`box-sizing: border-box`): the well's padding is
+  `space-xs + border-1`, the pane is padded by its border; a CSS `box-shadow` ring sits *outside*
+  (the plate's status dot is drawn 12 px with its 2 px ring as a border).
+- **The overline section titles are not upper case** (`.ewe-section__title--overline` sets size,
+  weight and tracking only).
+- **A layered CSS rule loses to an unlayered one**: app.css' rules are in `@layer components`,
+  components.css is not — when the two disagree the reference shows components.css (the welcome's
+  dots). Read the reference shot, not only the rule.
+- **`rustfmt` moves an `// ewe-lint: allow` off the line it covers** when it reflows a call: name the
+  duration as a `const` with the comment on its line.
+- **The token lint reads every colour string in `app/src`**, the demo's data included: the mock's
+  picture colours live in `app/demo/pictures.json`.
+- **The test runtime's clock is paused** (`start_paused`): timers (200 ms looks, the 4 s "no messages
+  yet") pass at once when nothing else is to do; a 45 s call banner does not pass within `SOON`.
+- **libewe's `switch(..).label(..)` draws the label** beside the switch: a row's switch takes no
+  label (its row names it; libewe ask: an accessible name without a visible label).
+
+## libewe asks (from phase 1, for the lead)
+
+Built app-side for now (libewe stays at `0fa4886`):
+
+1. **switch**: an accessible name without a visible label (`.label()` draws it) — Settings' ask 13.
+2. **image**: a corner radius and a clip tiny-skia honours (a raster photo in a round avatar, an app
+   icon's `primary` corners) — Settings' ask 19; covers are cut square when decoded meanwhile.
+3. **A grid with `align-items: stretch`** (and auto-fill/auto-fit tracks): `grid::Tracks` here,
+   `grid::fill_grid` in Settings.
+4. **side_nav**: a slot between the brand and the items (the plate — the phone in use) and a count
+   badge on the icon in the compact rail; the rail is `rail.rs` meanwhile.
+5. **text**: a line clamp ("the first four lines, then …") — `max_height` + clip meanwhile.
+6. **drag_area**: a system drag *over* the window (enter/leave) for a veil — it reports drops only.
+7. **list well**: rows 2 px apart without dividers (`.ewe-list > * + .ewe-row`), padding inside the
+   edge (`parts::well`) — Settings' ask 3.
+8. **menu_at** with `Placement::BelowEnd` worked as asked; a **status dot** with its ring outside
+   (CSS box-shadow) would let `avatar`'s `Presence` serve the plate.
 
 ## Status
 

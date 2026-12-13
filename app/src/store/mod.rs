@@ -146,8 +146,8 @@ pub struct Store {
     pub files: files::Files,
     pub screen: screen::Screen,
 
-    /// The device remembered as in use, in the demo (the real one is in the
-    /// app's state folder).
+    /// The device remembered as in use (`$XDG_STATE_HOME/<app id>/device.json`,
+    /// read with every look; the demo's lives here only).
     pub remembered: String,
     /// `refreshDevices`' sequence (a later look answers first: the older is dropped).
     pub devices_seq: u64,

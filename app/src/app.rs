@@ -487,6 +487,7 @@ fn banner<'a>(
     title: String,
     desc: Option<&'static str>,
     action: Element<'a, Message>,
+    dismiss: bool,
 ) -> Element<'a, Message> {
     let t = ewe::theme::tokens();
     let s = &t.size;
@@ -512,9 +513,21 @@ fn banner<'a>(
     ]
     .spacing(s.space_s)
     .align_y(Alignment::Center);
+    // `.ewe-alert > .ewe-iconbtn { margin: -2px -4px 0 0 }`: a dismiss button
+    // takes 2 px off the line (a pixel each side here) and sits 4 px further out
+    let (trim, out) = if dismiss {
+        (s.space_xxs / 2.0, s.space_xs)
+    } else {
+        (0.0, 0.0)
+    };
     column![
         container(line)
-            .padding(Padding::from([s.space_s, s.space_s + s.space_xs]))
+            .padding(Padding {
+                top: s.space_s - trim,
+                bottom: s.space_s - trim,
+                left: s.space_s + s.space_xs,
+                right: s.space_s + s.space_xs - out,
+            })
             .width(Length::Fill)
             .class(style::banner(tone)),
         container(space().width(Length::Fill).height(t.shape.border_1)).class(style::edge()),
@@ -546,6 +559,7 @@ fn call_banner<'a>(cx: &'a Cx) -> Option<Element<'a, Message>> {
             .size(ControlSize::Sm)
             .on_press(Message::HideCall)
             .into(),
+        true,
     ))
 }
 
@@ -565,6 +579,7 @@ fn away_banner<'a>(cx: &'a Cx) -> Option<Element<'a, Message>> {
             .size(ControlSize::Sm)
             .on_press(Message::LookAgain)
             .into(),
+        false,
     ))
 }
 

@@ -33,7 +33,9 @@ pub enum Msg {
     Looked {
         seq: u64,
         step: Option<Step>,
-        r: Result<(Value, Vec<Value>), String>,
+        /// the status, the devices, and the device remembered as in use
+        /// (None in the demo: its memory is the store's)
+        r: Result<(Value, Vec<Value>, Option<String>), String>,
     },
     /// `devicesSoon()`'s 200 ms are up (this request, if still the newest).
     Soon(u64),
@@ -61,6 +63,7 @@ pub fn refresh(cx: &mut Cx, step: Option<Step>) -> Task<Message> {
     cx.store.devices_seq += 1;
     let seq = cx.store.devices_seq;
     let api = cx.api.clone();
+    let demo = cx.demo;
     Task::perform(
         async move {
             let st = api.status().await?;
@@ -69,7 +72,8 @@ pub fn refresh(cx: &mut Cx, step: Option<Step>) -> Task<Message> {
             } else {
                 Vec::new()
             };
-            Ok((st, list))
+            let saved = if demo { None } else { Some(saved_device()) };
+            Ok((st, list, saved))
         },
         move |r| m(Msg::Looked { seq, step, r }),
     )
@@ -82,11 +86,9 @@ pub fn soon(cx: &mut Cx) -> Task<Message> {
 }
 
 /// The device remembered as in use (`localStorage "ewe-mobile.device"`):
-/// the app's state folder, never in the demo.
-fn remembered(cx: &Cx) -> String {
-    if cx.demo {
-        return cx.store.remembered.clone();
-    }
+/// the app's state folder (never in the demo), read in the look's job —
+/// never on the UI thread.
+fn saved_device() -> String {
     ewe::desktop::AppState::new(<crate::Mobile as ewe::app::App>::ID)
         .load::<String>("device.json")
         .unwrap_or_default()
@@ -99,7 +101,7 @@ pub fn choose(cx: &mut Cx) {
     if s.devices.iter().any(|d| d.id == s.device_id && d.paired) {
         return;
     }
-    let saved = remembered(cx);
+    let saved = cx.store.remembered.clone();
     let list = &cx.store.devices;
     let pick = list
         .iter()
@@ -119,8 +121,11 @@ pub fn update(cx: &mut Cx, msg: Msg) -> Task<Message> {
             // but the boot it belongs to goes on
             if seq == cx.store.devices_seq {
                 match r {
-                    Ok((st, list)) => {
+                    Ok((st, list, saved)) => {
                         let s = &mut cx.store;
+                        if let Some(saved) = saved {
+                            s.remembered = saved;
+                        }
                         s.installed = st["installed"].as_bool().unwrap_or(false);
                         s.running = st["running"].as_bool().unwrap_or(false);
                         s.me = SelfInfo {
@@ -158,8 +163,8 @@ pub fn update(cx: &mut Cx, msg: Msg) -> Task<Message> {
                 return Task::none();
             }
             cx.store.device_id = id.clone();
+            cx.store.remembered = id.clone();
             if cx.demo {
-                cx.store.remembered = id;
                 return Task::none();
             }
             // a private window kept the choice for the session; a write that

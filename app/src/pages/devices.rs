@@ -513,15 +513,13 @@ pub fn view<'a>(st: &'a State, cx: &'a Cx) -> Element<'a, Message> {
         blocks.push(group("Your devices").first(take_first()).rows(rows).view());
     }
 
-    let look = {
-        let mut b = button("Look again").ghost().size(ControlSize::Sm);
-        if st.looking {
-            b = b.loading(true);
-        } else {
-            b = b.icon("refresh-cw").on_press(m(Msg::Look));
-        }
-        b
-    };
+    // the spinner takes the glyph's place while looking (`disabled={looking}`)
+    let look = button("Look again")
+        .ghost()
+        .size(ControlSize::Sm)
+        .icon("refresh-cw")
+        .loading(st.looking)
+        .on_press_maybe((!st.looking).then(|| m(Msg::Look)));
     let nearby_rows: Vec<Element<'a, Message>> = if nearby.is_empty() {
         vec![parts::empty(
             "monitor-smartphone",

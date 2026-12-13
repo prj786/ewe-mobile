@@ -493,3 +493,78 @@ pub fn on_usable(cx: &mut Cx) -> Task<Message> {
     };
     Task::batch([threads, reask])
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mobile_core::api::{Api, Recorder};
+
+    fn cx() -> Cx {
+        let mut cx = Cx::new(Api::fake(Recorder::new()), true);
+        cx.store.device_id = "p".into();
+        cx
+    }
+
+    fn sms(thread: i64, uid: i64, date: i64, kind: i64, body: &str) -> Sms {
+        Sms {
+            thread,
+            uid,
+            date,
+            kind,
+            body: body.into(),
+            addresses: vec!["+12025550101".into()],
+            ..Sms::default()
+        }
+    }
+
+    #[test]
+    fn ingest_keeps_threads_newest_first_and_messages_oldest_first() {
+        let mut cx = cx();
+        let _ = ingest(&mut cx, sms(1, 1, 100, 1, "a"));
+        let _ = ingest(&mut cx, sms(2, 2, 300, 1, "b"));
+        let _ = ingest(&mut cx, sms(1, 3, 50, 1, "older"));
+        let _ = ingest(&mut cx, sms(1, 4, 400, 2, "newest"));
+        // the same message again replaces itself
+        let _ = ingest(&mut cx, sms(1, 4, 400, 2, "newest"));
+        let t = &cx.store.talk;
+        assert_eq!(
+            t.threads.iter().map(|x| x.thread).collect::<Vec<_>>(),
+            [1, 2]
+        );
+        assert_eq!(t.threads[0].body, "newest");
+        let bodies: Vec<&str> = t.messages[&1].iter().map(|m| m.body.as_str()).collect();
+        assert_eq!(bodies, ["older", "a", "newest"]);
+        assert!(t.threads_ready);
+        // a message with no thread is not one
+        let _ = ingest(&mut cx, sms(-1, 9, 500, 1, "x"));
+        assert_eq!(cx.store.talk.threads.len(), 2);
+    }
+
+    #[test]
+    fn a_sent_message_settles_its_pending_copy_by_the_phones_clock() {
+        let mut cx = cx();
+        cx.store.talk.pending.push(Pending {
+            id: 1,
+            thread: Some(1),
+            key: addresses_key(&["+1 202 555 0101".to_string()]),
+            body: "ok".into(),
+            after: 1000,
+            state: "sending".into(),
+            ..Pending::default()
+        });
+        // an older "ok" (before the thread's newest when it was sent): stays
+        let _ = ingest(&mut cx, sms(1, 5, 900, 2, "ok"));
+        assert_eq!(cx.store.talk.pending.len(), 1);
+        // the phone's report of it: settled
+        let _ = ingest(&mut cx, sms(1, 6, 1100, 2, " ok "));
+        assert!(cx.store.talk.pending.is_empty());
+    }
+
+    #[test]
+    fn spellings_of_one_number_are_one_thread() {
+        assert_eq!(
+            addresses_key(&["+1 202 555 0101".into(), "(202) 555-0102".into()]),
+            addresses_key(&["+12025550102".into(), "202 555 0101".into()])
+        );
+    }
+}
