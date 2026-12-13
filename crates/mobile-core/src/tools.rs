@@ -141,8 +141,11 @@ pub fn b64_decode(text: &str) -> Option<Vec<u8>> {
 /// calls "received" is partly the phone's word (a shared link arrives as the
 /// link itself, and a link may say `file:///…`): only a file that has just
 /// landed is one the phone can have sent.
-pub fn just_written(path: &Path) -> bool {
-    let Ok(meta) = std::fs::metadata(path) else {
+/// A file written in the last 15 minutes — checked without blocking the
+/// caller's thread (`tokio::fs`: on the blocking pool, so a path in a dead
+/// mount stalls only that).
+pub async fn just_written_async(path: &Path) -> bool {
+    let Ok(meta) = tokio::fs::metadata(path).await else {
         return false;
     };
     meta.is_file()
@@ -246,6 +249,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let fresh = dir.join("just-landed.jpg");
         std::fs::write(&fresh, b"x").unwrap();
+        let just_written = |p: &Path| crate::rt::block_on(just_written_async(p));
         assert!(just_written(&fresh));
         assert!(!just_written(&dir)); // a folder is not a file
         assert!(!just_written(&dir.join("never-existed")));

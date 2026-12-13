@@ -193,6 +193,35 @@ pub async fn housekeep(bus: &Bus, device: &str) {
     }
 }
 
+/// How long the housekeeping waits for a phone's `apps`/`devices` events to
+/// settle (the page's `appsSoon`): a burst of them is one housekeeping.
+pub const HOUSEKEEP_SOON: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// One housekeeping per phone per burst of events (review 6): each event
+/// bumps the phone's count; the housekeeping runs only if no newer event
+/// came within [`HOUSEKEEP_SOON`].
+#[derive(Default)]
+pub struct Debounce(std::sync::Mutex<std::collections::HashMap<String, u64>>);
+
+impl Debounce {
+    /// An event for `device`: its number.
+    pub fn bump(&self, device: &str) -> u64 {
+        let mut m = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let n = m.entry(device.to_string()).or_default();
+        *n += 1;
+        *n
+    }
+    /// Is `n` still the newest event for `device`?
+    pub fn newest(&self, device: &str, n: u64) -> bool {
+        let m = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        m.get(device).copied() == Some(n)
+    }
+}
+
+/// How long a check of a phone-named path may take before the file is
+/// taken as not received (a dead mount must not stall anything).
+const PATH_CHECK: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// The daemon coming and going (first start, a crash, an update).
 async fn owner(emit: Emit, bus: Bus) -> zbus::Result<()> {
     let dbus = zbus::fdo::DBusProxy::new(bus.conn()).await?;
@@ -228,24 +257,48 @@ pub fn start(link: Arc<Link>, allowed: Arc<Allowed>, emit: Emit) {
             }
         });
         let keeper = bus.clone();
+        let debounce = Arc::new(Debounce::default());
         let sink = |ev: Json| {
             // a file the daemon saved is one the page may open (kdc::open_file)
             let kind = ev["kind"].as_str().unwrap_or("");
             // the apps list changed, or a phone came, went or was unpaired:
-            // the cache and the launcher entries follow (C2, C4)
+            // the cache and the launcher entries follow (C2, C4) — once per
+            // burst per phone
             if kind == "apps" || kind == "devices" {
                 let b = keeper.clone();
                 let dev = ev["device"].as_str().unwrap_or("").to_string();
-                crate::rt::spawn(async move { housekeep(&b, &dev).await });
+                let n = debounce.bump(&dev);
+                let d = debounce.clone();
+                crate::rt::spawn(async move {
+                    tokio::time::sleep(HOUSEKEEP_SOON).await;
+                    if d.newest(&dev, n) {
+                        housekeep(&b, &dev).await;
+                    }
+                });
             }
-            if kind == "attachment" || kind == "received" {
-                let path = ev["path"].as_str().unwrap_or("");
+            if kind == "received" {
                 // "received" also fires for a link the phone shared, with the
                 // link as its text — and a link can name any file here. Only
-                // one that has just been written was received.
-                if kind == "received" && !tools::just_written(std::path::Path::new(path)) {
-                    return;
-                }
+                // one that has just been written was received. The check is
+                // off the pump (a dead mount must not stall the events).
+                let path = ev["path"].as_str().unwrap_or("").to_string();
+                let (allowed, emit) = (allowed.clone(), emit.clone());
+                crate::rt::spawn(async move {
+                    let fresh = tokio::time::timeout(
+                        PATH_CHECK,
+                        tools::just_written_async(std::path::Path::new(&path)),
+                    )
+                    .await
+                    .unwrap_or(false);
+                    if fresh {
+                        allowed.allow(path.into());
+                        emit(ev);
+                    }
+                });
+                return;
+            }
+            if kind == "attachment" {
+                let path = ev["path"].as_str().unwrap_or("");
                 if !path.is_empty() {
                     allowed.allow(path.into());
                 }
@@ -261,6 +314,19 @@ pub fn start(link: Arc<Link>, allowed: Arc<Allowed>, emit: Emit) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_burst_of_events_is_one_housekeeping_per_phone() {
+        // review 6: apps/devices events for a phone within HOUSEKEEP_SOON
+        // are one housekeeping (the newest); another phone's count is its own
+        let d = Debounce::default();
+        let a1 = d.bump("a");
+        let b1 = d.bump("b");
+        let a2 = d.bump("a");
+        assert!(!d.newest("a", a1));
+        assert!(d.newest("a", a2));
+        assert!(d.newest("b", b1));
+    }
 
     const DEV: &str = "/modules/kdeconnect/devices/abc123";
 

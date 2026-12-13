@@ -921,7 +921,16 @@ pub async fn storage_open(link: &Link, device: String) -> Result<String, String>
             .unwrap_or("")
             .to_string();
     }
-    if !Path::new(&target).is_absolute() || !Path::new(&target).is_dir() {
+    // the folder of a mount: checked off the caller's thread, and not for
+    // ever (a dead mount, review 7)
+    let is_dir = Path::new(&target).is_absolute()
+        && tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            tokio::fs::metadata(&target),
+        )
+        .await
+        .is_ok_and(|m| m.is_ok_and(|m| m.is_dir()));
+    if !is_dir {
         return Err(
             "The phone’s storage is connected, but its folder isn’t there yet. Try again.".into(),
         );
