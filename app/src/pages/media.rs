@@ -229,18 +229,10 @@ pub fn view<'a>(st: &'a State, cx: &'a Cx) -> Element<'a, Message> {
 }
 
 fn body<'a>(st: &'a State, cx: &'a Cx) -> Element<'a, Message> {
-    let s = ewe::theme::tokens().size;
     let on = cx.store.usable();
     let p = cx.store.media.now.as_ref();
     let empty = |title: String, desc: &str| -> Element<'a, Message> {
-        // `.page > .ewe-empty { margin-top: space-lg }`
-        container(parts::empty("music", title, desc.to_string(), None, false))
-            .padding(Padding {
-                top: s.space_lg,
-                ..Padding::ZERO
-            })
-            .width(Length::Fill)
-            .into()
+        parts::page_empty("music", title, desc.to_string(), None)
     };
     match p {
         Some(p) if something(Some(p)) => player(st, cx, p, on),

@@ -1,4 +1,4 @@
-//! Avatar.svelte at every size the talk pages use: the contact's photo,
+//! Avatar.svelte at every size the pages use (Phone, Messages, Contacts): the contact's photo,
 //! else their initials, else a person; a group shows people. A photo is
 //! asked for once, when the face first comes on screen (an iced `sensor`,
 //! the page's IntersectionObserver) — a long address book never asks for

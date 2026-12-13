@@ -508,6 +508,24 @@ pub fn empty<'a>(
     container(e).center_x(Length::Fill).into()
 }
 
+/// `.page > .ewe-empty`: an Empty that is a block of the page itself has
+/// `space-lg` over it (app.css) — Apps, Notifications, Media, Screen.
+pub fn page_empty<'a>(
+    glyph: &'a str,
+    title: impl Into<String>,
+    desc: impl Into<String>,
+    action: Option<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    let s = ewe::theme::tokens().size;
+    container(empty(glyph, title, desc, action, false))
+        .padding(Padding {
+            top: s.space_lg,
+            ..Padding::ZERO
+        })
+        .width(Length::Fill)
+        .into()
+}
+
 /// `.center`: the pane's one thing, in its middle (`text-secondary`).
 pub fn center<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     let s = ewe::theme::tokens().size;

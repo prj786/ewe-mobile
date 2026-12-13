@@ -210,13 +210,7 @@ pub fn view<'a>(st: &'a State, cx: &'a Cx) -> Element<'a, Message> {
         action,
     )];
     let empty_page = |glyph, title: &str, desc: String| -> Element<'a, Message> {
-        container(parts::empty(glyph, title.to_string(), desc, None, false))
-            .padding(Padding {
-                top: s.space_lg,
-                ..Padding::ZERO
-            })
-            .width(Length::Fill)
-            .into()
+        parts::page_empty(glyph, title.to_string(), desc, None)
     };
     let mut first = true;
     if !cx.store.notes.ready && usable {

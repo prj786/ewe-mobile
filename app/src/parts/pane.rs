@@ -3,7 +3,7 @@
 //! the left, what was chosen from it on the right — one at a time below 640
 //! px of *pane* (`container: split / inline-size`), the detail with a back
 //! button. From tokens only; the looks no part has are here (`Container::
-//! custom` / `Button::custom`), so the shared style.rs is untouched.
+//! custom` / `Button::custom`).
 
 use ewe::iced::Pixels;
 use ewe::iced::widget::{Column, button as iced_button, column, container, row, space, text};
@@ -134,7 +134,8 @@ pub fn listnote<'a>(busy: bool, words: impl Into<String>) -> Element<'a, Message
 }
 
 /// `.split__scroll`'s content when the list has nothing to list: the
-/// padding (0 8 8) around it.
+/// padding (0 8 8) around it; it takes the list's height (`flex: 1`), so a
+/// foot under it stays at the bottom.
 pub fn list_body<'a>(blocks: Vec<Element<'a, Message>>) -> Element<'a, Message> {
     let s = ewe::theme::tokens().size;
     container(Column::with_children(blocks).spacing(s.space_xxs))
@@ -145,6 +146,7 @@ pub fn list_body<'a>(blocks: Vec<Element<'a, Message>>) -> Element<'a, Message> 
             left: s.space_s,
         })
         .width(Length::Fill)
+        .height(Length::Fill)
         .into()
 }
 

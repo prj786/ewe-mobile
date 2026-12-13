@@ -349,12 +349,11 @@ pub fn view<'a>(st: &'a State, cx: &'a Cx) -> Element<'a, Message> {
         vec![parts::header("Apps", subtitle, Some(refresh))];
 
     if !d.is_some_and(|d| d.paired) {
-        blocks.push(parts::empty(
+        blocks.push(parts::page_empty(
             "layout-grid",
             "Link a phone first",
             "Its apps show here once it is paired under Devices.",
             None,
-            false,
         ));
         return parts::page(true, blocks);
     }
@@ -383,22 +382,20 @@ pub fn view<'a>(st: &'a State, cx: &'a Cx) -> Element<'a, Message> {
     }
     let list = &apps.list;
     if !apps.error.is_empty() && list.is_empty() {
-        blocks.push(parts::empty(
+        blocks.push(parts::page_empty(
             "alert-circle",
             "Couldn’t read the apps",
             apps.error.clone(),
             Some(button("Try again").on_press(m(Msg::TryAgain)).into()),
-            false,
         ));
         return parts::page(true, blocks);
     }
     if list.is_empty() && !on {
-        blocks.push(parts::empty(
+        blocks.push(parts::page_empty(
             "layout-grid",
             "Nothing read yet",
             "The phone’s apps arrive when it is in reach; after that they stay here while it is away.",
             None,
-            false,
         ));
         return parts::page(true, blocks);
     }
@@ -408,14 +405,13 @@ pub fn view<'a>(st: &'a State, cx: &'a Cx) -> Element<'a, Message> {
         } else {
             button("Set up the debugging link").on_press(Message::Go(Route::Screen))
         };
-        blocks.push(parts::empty(
+        blocks.push(parts::page_empty(
             "smartphone",
             "Install ewe Mobile on your phone",
             format!(
                 "{name} runs the stock KDE Connect app, which sends no list of its apps. ewe Mobile for Android does — with icons, and it opens them on the phone from here."
             ),
             Some(action.into()),
-            false,
         ));
         return parts::page(true, blocks);
     }

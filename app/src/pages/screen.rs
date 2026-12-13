@@ -364,12 +364,11 @@ pub fn view<'a>(st: &'a State, cx: &'a Cx) -> Element<'a, Message> {
     )];
 
     if !d.is_some_and(|d| d.paired) {
-        blocks.push(parts::empty(
+        blocks.push(parts::page_empty(
             "screen-share",
             "Link a phone first",
             "The screen is mirrored from a phone that is paired under Devices.",
             None,
-            false,
         ));
         return parts::page(false, blocks);
     }
