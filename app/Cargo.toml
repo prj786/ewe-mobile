@@ -1,0 +1,40 @@
+[package]
+name = "ewe-mobile-next"
+version = "0.2.2-beta"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/prj786/ewe-mobile"
+rust-version = "1.89"
+description = "ewe Mobile on libewe"
+
+[lib]
+name = "ewe_mobile"
+path = "src/lib.rs"
+
+# Until the switch the binary = App::ID = the Wayland app id = the
+# single-instance bus name (org.ewe.ewe_mobile_next) is `ewe-mobile-next`, so
+# it never takes the installed ewe Mobile's name (docs/MOBILE-LIBEWE.md).
+[[bin]]
+name = "ewe-mobile-next"
+path = "src/main.rs"
+
+[dependencies]
+libewe = { git = "https://github.com/prj786/libewe", rev = "0fa4886d8cf258ae1b685c9a046bfd515d5e91ac" }
+mobile-core = { path = "../crates/mobile-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["sync", "time", "rt"] }
+base64 = "0.22"
+# times written the way a region writes them (format.js' Intl: the clock,
+# weekdays, "Nov 17"), from the same CLDR data the web view used; the clock
+# and the zone (jiff); pictures decoded off the UI thread (image: the codecs
+# libewe builds anyway)
+icu_calendar = "2"
+icu_datetime = "2"
+icu_locale_core = "2"
+jiff = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+
+[dev-dependencies]
+libewe = { git = "https://github.com/prj786/libewe", rev = "0fa4886d8cf258ae1b685c9a046bfd515d5e91ac", features = ["test-utils"] }
+iced_runtime = "0.14"

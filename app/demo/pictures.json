@@ -1,0 +1,173 @@
+{
+ "about": "The dev mock's picture colours (src/lib/devmock.js): data the made-up faces and app icons are drawn in, not a look of the app's.",
+ "faces": {
+  "c1": [
+   "#8fbce0",
+   "#3d6d99",
+   "N"
+  ],
+  "c3": [
+   "#e0a48f",
+   "#99503d",
+   "მ"
+  ],
+  "c5": [
+   "#9bd3a4",
+   "#3d8a55",
+   "D"
+  ]
+ },
+ "apps": [
+  [
+   "com.whatsapp",
+   "WhatsApp",
+   "#25d366",
+   "W"
+  ],
+  [
+   "org.telegram.messenger",
+   "Telegram",
+   "#2aabee",
+   "T"
+  ],
+  [
+   "com.instagram.android",
+   "Instagram",
+   "#e1306c",
+   "I"
+  ],
+  [
+   "com.google.android.youtube",
+   "YouTube",
+   "#ff0000",
+   "▶"
+  ],
+  [
+   "com.spotify.music",
+   "Spotify",
+   "#1db954",
+   "S"
+  ],
+  [
+   "com.google.android.apps.maps",
+   "Maps",
+   "#34a853",
+   "M"
+  ],
+  [
+   "com.google.android.gm",
+   "Gmail",
+   "#ea4335",
+   "G"
+  ],
+  [
+   "com.google.android.calendar",
+   "Calendar",
+   "#1a73e8",
+   "31"
+  ],
+  [
+   "com.alderbank.mobile",
+   "Alder Bank",
+   "#ff5b00",
+   "A"
+  ],
+  [
+   "com.hillbank.mobile",
+   "Hill Bank",
+   "#00a3e0",
+   "H"
+  ],
+  [
+   "com.google.android.apps.photos",
+   "Photos",
+   "#fbbc04",
+   "P"
+  ],
+  [
+   "com.android.chrome",
+   "Chrome",
+   "#4285f4",
+   "C"
+  ],
+  [
+   "org.mozilla.firefox",
+   "Firefox",
+   "#ff7139",
+   "F"
+  ],
+  [
+   "com.google.android.keep",
+   "Keep",
+   "#f9ab00",
+   "K"
+  ],
+  [
+   "com.google.android.calculator",
+   "Calculator",
+   "#5f6368",
+   "="
+  ],
+  [
+   "com.android.camera2",
+   "Camera",
+   "#202124",
+   "◉"
+  ],
+  [
+   "com.google.android.apps.messaging",
+   "Messages",
+   "#1a73e8",
+   "M"
+  ],
+  [
+   "com.google.android.dialer",
+   "Phone",
+   "#1e8e3e",
+   "☏"
+  ],
+  [
+   "com.google.android.deskclock",
+   "Clock",
+   "#4285f4",
+   "◴"
+  ],
+  [
+   "com.android.vending",
+   "Play Store",
+   "#01875f",
+   "▷"
+  ],
+  [
+   "org.signal",
+   "Signal",
+   "#3a76f0",
+   "S"
+  ],
+  [
+   "com.netflix.mediaclient",
+   "Netflix",
+   "#e50914",
+   "N"
+  ],
+  [
+   "com.duolingo",
+   "Duolingo",
+   "#58cc02",
+   "D"
+  ],
+  [
+   "com.google.android.apps.docs",
+   "Drive",
+   "#fbbc04",
+   "△"
+  ]
+ ],
+ "system_app": "#5f6368",
+ "notes": {
+  "Signal": "#3a76f0",
+  "Calendar": "#1a9b6c",
+  "Mail": "#d8523e",
+  "Weather": "#5a94c8"
+ }
+}
