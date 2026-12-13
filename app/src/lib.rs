@@ -25,6 +25,7 @@ pub mod pic;
 pub mod rail;
 pub mod store;
 pub mod style;
+pub mod toast;
 pub mod trace;
 
 pub use app::{Message, Mobile};

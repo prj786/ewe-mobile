@@ -898,7 +898,8 @@ fn bubble_padding() -> Padding {
     ])
 }
 
-/// A message's words, its web links underlined and clickable.
+/// A message's words, its web links underlined and clickable — glued where
+/// a link meets a word (its full stop: `parts::rich::glue`).
 fn words<'a>(body: &str) -> Element<'a, Message> {
     let s = ewe::theme::tokens().size;
     let spans: Vec<Span<'a, String, Font>> = linkify(body)
@@ -911,7 +912,7 @@ fn words<'a>(body: &str) -> Element<'a, Message> {
             }
         })
         .collect();
-    rich_text(spans)
+    rich_text(crate::parts::rich::glue(spans))
         .size(s.font_md)
         .line_height(Pixels(s.line_lg))
         .wrapping(Wrapping::WordOrGlyph)

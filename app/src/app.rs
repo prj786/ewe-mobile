@@ -15,9 +15,7 @@ use ewe::iced::{Pixels, Size, window};
 use ewe::prelude::*;
 use ewe::shortcuts::{Shortcut, Shortcuts};
 use ewe::theme::Text as TextClass;
-use ewe::widget::{
-    ToastEvent, app_shell, button, drag_area, icon_button, modal, spinner, toaster, with_sheet,
-};
+use ewe::widget::{app_shell, button, drag_area, icon_button, modal, spinner, with_sheet};
 use mobile_core::api::{Api, Backend};
 use serde_json::Value;
 use tokio::sync::mpsc;
@@ -28,6 +26,7 @@ use crate::pages::{PageMsg, Pages, Route, visible};
 use crate::parts;
 use crate::store::{self, Boot, StoreMsg, devices, talk};
 use crate::style;
+use crate::toast::ToastEvent;
 use crate::trace;
 
 /// The window's first size: the Tauri window's 1040 × 700.
@@ -302,6 +301,9 @@ impl App for Mobile {
         };
         let mut app = Mobile::new(api, demo, launch);
         app.demo_moments = moments;
+        // a scene's toast is a still picture, as the reference's (its CSS
+        // animations off)
+        app.cx.toasts.hold(app.launch.shot.is_some());
         let mut tasks = vec![app.start()];
         if let Some(scene) = app.launch.shot.clone() {
             tasks.push(crate::demo::scene_start(&mut app, &scene));
@@ -419,19 +421,30 @@ impl App for Mobile {
         };
         let shell = with_sheet(shell, layers.sheet);
         let shell = modal(shell, layers.dialog);
-        // the toasts over every layer; `.toasts { bottom: space-s + space-xs }`
+        // the toast over every layer, bottom centre (`.toasts { bottom:
+        // space-s + space-xs }`), at most `panel-lg` and the window less
+        // `space-md` a side wide
         let s = ewe::theme::tokens().size;
-        let toasts = toaster(
-            space().width(Length::Fill).height(Length::Fill),
-            &self.cx.toasts,
-            Message::Toast,
-        );
-        let lift = (s.space_s + s.space_xs - s.window_gap).max(0.0);
-        let toasts = container(toasts).padding(Padding {
-            bottom: lift,
-            ..Padding::ZERO
-        });
-        let root: Element<'a, Message> = stack![shell, toasts].into();
+        let width = self.launch.shot_width.unwrap_or(core.window_size.width);
+        let widest = s.panel_lg.min(width - 2.0 * s.space_md).max(0.0);
+        let root: Element<'a, Message> = match self.cx.toasts.view(widest, Message::Toast) {
+            Some(t) => {
+                // the toast's slot keeps `slide-offset` under it for its rise
+                let lift =
+                    (s.space_s + s.space_xs - ewe::theme::tokens().motion.slide_offset).max(0.0);
+                let layer = container(t)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .align_bottom(Length::Fill)
+                    .center_x(Length::Fill)
+                    .padding(Padding {
+                        bottom: lift,
+                        ..Padding::ZERO
+                    });
+                stack![shell, layer].into()
+            }
+            None => shell,
+        };
         match (self.launch.shot_width, self.launch.shot_height) {
             (None, None) => root,
             (w, h) => container(

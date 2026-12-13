@@ -6,8 +6,9 @@
 #
 #   scripts/shots.sh <binary> <folder> [scene…]
 #
-# With no scene: every scene the app has (`SCENES` below grows as the pages
-# are ported; scenes.md is the whole list). <folder> gets
+# With no scene: every scene of scenes.md (all ten pages are ported). Some
+# scenes settle late on a busy box (their page reads the link, the list or
+# the keyboard first): SHOT_WAIT=3–4 for those. <folder> gets
 # app-theme-<dark|light>[-a11y]/ (XDG_CONFIG_HOMEs with a
 # quickshell/theme-tokens.json from ewe-theme build — every accessibility mode
 # on for the -a11y ones), new/ and a throwaway home/. A scene is laid out at
@@ -19,8 +20,9 @@ here=$(dirname "$(realpath "$0")")
 repo=$(realpath "$here/..")
 scenes=("$@")
 if [ ${#scenes[@]} -eq 0 ]; then
-  # phase 1: the window's own scenes, Phone, Notifications, Devices (+ welcome)
-  mapfile -t scenes < <(sed -n 's/^| `\(\(boot\|not\|call\|missed\|phone\|notifications\|devices\|welcome\)[a-z0-9-]*\)` |.*/\1/p' "$here/scenes.md" 2>/dev/null)
+  # every page: the window's own scenes, Phone, Messages, Contacts,
+  # Notifications, Media, Files, Screen, Apps, Remote, Devices (+ welcome)
+  mapfile -t scenes < <(sed -n 's/^| `\(\(boot\|not\|call\|missed\|phone\|messages\|contacts\|notifications\|media\|files\|screen\|apps\|remote\|devices\|welcome\)[a-z0-9-]*\)` |.*/\1/p' "$here/scenes.md" 2>/dev/null)
 fi
 ewe=${EWE_DIR:-}
 if [ -z "$ewe" ]; then
