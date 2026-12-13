@@ -224,6 +224,9 @@ pub struct Talk {
     /// attachments asked for by a click (their uids): opened when the
     /// daemon has saved them
     pub wanted: Vec<String>,
+    /// attachments whose `attachment_fetch` is out (a second click on one
+    /// sends nothing)
+    pub fetching: Vec<String>,
     /// "Ask the phone for its contacts again" is out
     pub syncing: bool,
     /// the newest reads asked (older answers are dropped)
@@ -824,6 +827,10 @@ pub fn update(cx: &mut Cx, msg: Msg) -> Task<Message> {
             Task::none()
         }
         Msg::Retry(id) => {
+            // out of reach: nothing to hand it to (the button is off then)
+            if !cx.store.usable() {
+                return Task::none();
+            }
             let now = crate::format::now_ms(cx.demo);
             let Some(p) = cx.store.talk.pending_mut(id) else {
                 return Task::none();
@@ -848,6 +855,11 @@ pub fn update(cx: &mut Cx, msg: Msg) -> Task<Message> {
                 return Task::none();
             }
             let t = &mut cx.store.talk;
+            // one fetch of an attachment at a time
+            if t.fetching.contains(&a.uid) {
+                return Task::none();
+            }
+            t.fetching.push(a.uid.clone());
             if !t.wanted.contains(&a.uid) {
                 t.wanted.push(a.uid.clone());
             }
@@ -868,6 +880,9 @@ pub fn update(cx: &mut Cx, msg: Msg) -> Task<Message> {
             )
         }
         Msg::AttachmentAsked { device, uid, r } => {
+            if device == cx.store.device_id {
+                cx.store.talk.fetching.retain(|u| *u != uid);
+            }
             if let (Err(e), true) = (r, device == cx.store.device_id) {
                 cx.store.talk.wanted.retain(|u| *u != uid);
                 cx.fail(&e, "Couldn’t get that file from the phone.");
@@ -993,7 +1008,7 @@ pub fn on_message(cx: &mut Cx, msg: &Value) -> Task<Message> {
 
 /// `attachment` event: a file the daemon saved for a message. The one asked
 /// for (`wanted`) opens: the daemon names the file after the attachment's
-/// unique id; with one asked for, whatever came is it.
+/// unique id — the event's `name`, or the file's name starting with it.
 pub fn on_attachment(cx: &mut Cx, ev: &Value) -> Task<Message> {
     let path = ev["path"].as_str().unwrap_or("");
     if path.is_empty() {
@@ -1002,11 +1017,15 @@ pub fn on_attachment(cx: &mut Cx, ev: &Value) -> Task<Message> {
     let name = ev["name"].as_str().unwrap_or("");
     let file = base_name(path);
     let t = &mut cx.store.talk;
-    let hit = t.wanted.iter().position(|u| u == name || u == file);
-    let at = match hit {
-        Some(i) => i,
-        None if t.wanted.len() == 1 => 0,
-        None => return Task::none(),
+    // only the one asked for: the daemon names the file after the
+    // attachment's uid (another requester's attachment never opens here —
+    // 0.2.x's "the only one wanted" fallback is gone, review 3)
+    let Some(at) = t
+        .wanted
+        .iter()
+        .position(|u| !u.is_empty() && (u == name || file.starts_with(u.as_str())))
+    else {
+        return Task::none();
     };
     t.wanted.remove(at);
     let api = cx.api.clone();

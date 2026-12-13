@@ -237,9 +237,21 @@ fn a_refused_message_can_be_tried_again_or_discarded() {
     assert!(ewe::test::app(&a, &core).has_text("Not sent: The phone didn’t answer."));
     // the words are in the thread, not back in the box
     assert_eq!(a.pages.messages.composer.text().trim(), "");
+    // out of reach, Try again hands nothing to anyone (review 8)
+    let id = p.id;
+    let reach = |a: &mut ewe_mobile::Mobile, on: bool| {
+        for d in a.cx.store.devices.iter_mut() {
+            d.reachable = on;
+        }
+    };
+    reach(&mut a, false);
+    run.send(&mut a, &core, store(talk::Msg::Retry(id)));
+    run.settle(&mut a, &core, SOON);
+    assert_eq!(tap.of("send_message").len(), 1);
+    assert_eq!(a.cx.store.talk.pending[0].state, Sending::Failed);
+    reach(&mut a, true);
     // Try again: the same message, once — a second click while it is out sends nothing
     tap.hang("send_message");
-    let id = p.id;
     run.send(&mut a, &core, store(talk::Msg::Retry(id)));
     run.send(&mut a, &core, store(talk::Msg::Retry(id)));
     run.settle(&mut a, &core, SOON);
@@ -411,7 +423,7 @@ fn an_attachment_is_fetched_and_the_one_asked_for_opens() {
         .unwrap();
     // its picture was decoded off the UI thread
     assert!(a.cx.store.talk.thumbs.values().any(Option::is_some));
-    run.send(&mut a, &core, store(talk::Msg::Attachment(att)));
+    run.send(&mut a, &core, store(talk::Msg::Attachment(att.clone())));
     run.settle(&mut a, &core, SOON);
     assert_eq!(
         tap.of("attachment_fetch"),
@@ -426,6 +438,21 @@ fn an_attachment_is_fetched_and_the_one_asked_for_opens() {
         &mut a,
         &core,
         ev(json!({ "kind": "attachment", "device": "mock_tab", "path": "/tmp/x/PART_7", "name": "PART_7" })),
+    );
+    run.settle(&mut a, &core, SOON);
+    assert!(tap.of("open_file").is_empty());
+    // asked again while its fetch is out: the second click asks nothing
+    tap.slow("attachment_fetch", std::time::Duration::from_secs(2));
+    run.send(&mut a, &core, store(talk::Msg::Attachment(att.clone())));
+    run.send(&mut a, &core, store(talk::Msg::Attachment(att.clone())));
+    run.settle(&mut a, &core, SOON);
+    assert_eq!(tap.of("attachment_fetch").len(), 2);
+    // review 3: another requester's attachment, with ours the only one
+    // asked for, is not ours — it never opens
+    run.send(
+        &mut a,
+        &core,
+        ev(json!({ "kind": "attachment", "device": "mock_pixel", "path": "/run/user/1000/kdeconnect/PART_9", "name": "PART_9" })),
     );
     run.settle(&mut a, &core, SOON);
     assert!(tap.of("open_file").is_empty());
