@@ -37,12 +37,21 @@ use crate::parts::{self, group, row_of};
 use crate::store::StoreMsg;
 use crate::store::files::{self, Received};
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct State {
     /// the line of text or the link to send
     pub text: String,
     /// sending it
     pub busy: bool,
+}
+
+/// Privacy: the line of text or the link being typed never reaches a `{:?}`.
+impl std::fmt::Debug for State {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("State")
+            .field("busy", &self.busy)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone)]

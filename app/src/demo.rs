@@ -974,7 +974,9 @@ fn scene_steps(app: &mut Mobile, scene: &str) -> Task<Message> {
             let n = |m: N| Message::Page(PageMsg::Notifications(m));
             let mut steps = vec![
                 Task::done(n(N::StartReply("9".into()))),
-                Task::done(n(N::Reply("Yes, saw it. Tuesday works.".into()))),
+                Task::done(n(N::Reply(crate::store::Private(
+                    "Yes, saw it. Tuesday works.".into(),
+                )))),
             ];
             if b == "notifications-replied" {
                 steps.push(Task::done(n(N::Send("9".into()))));

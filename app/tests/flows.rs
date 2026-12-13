@@ -252,7 +252,13 @@ fn notifications_dismiss_reply_and_dismiss_all() {
     // a reply: the reply id, not the notification's; one at a time
     tap.hang("notification_reply");
     run.send(&mut a, &core, n(notes_page::Msg::StartReply("8".into())));
-    run.send(&mut a, &core, n(notes_page::Msg::Reply("on my way".into())));
+    run.send(
+        &mut a,
+        &core,
+        n(notes_page::Msg::Reply(ewe_mobile::store::Private(
+            "on my way".into(),
+        ))),
+    );
     run.send(&mut a, &core, n(notes_page::Msg::Send("8".into())));
     run.send(&mut a, &core, n(notes_page::Msg::Send("8".into())));
     run.settle(&mut a, &core, SOON);

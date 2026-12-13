@@ -17,11 +17,11 @@ use crate::demo::Demo;
 use crate::pages::{Layers, PageMsg};
 use crate::parts::{self, group, row_of, styled};
 use crate::pic::Pic;
-use crate::store::StoreMsg;
 use crate::store::notes::{self, Note};
+use crate::store::{Private, StoreMsg};
 use crate::style;
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct State {
     /// the notification being answered
     pub replying: String,
@@ -30,16 +30,29 @@ pub struct State {
     pub show_silent: bool,
 }
 
+/// Privacy: the reply being typed never reaches a `{:?}`.
+impl std::fmt::Debug for State {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("State")
+            .field("replying", &self.replying)
+            .field("sending", &self.sending)
+            .field("show_silent", &self.show_silent)
+            .finish_non_exhaustive()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Msg {
     StartReply(String),
-    Reply(String),
+    /// The reply being typed.
+    Reply(Private<String>),
     CancelReply,
     Send(String),
     Sent {
         id: String,
         shown: u64,
-        to: String,
+        /// who it went to (the toast's words)
+        to: Private<String>,
         r: Result<(), String>,
     },
     Silent,
@@ -72,7 +85,7 @@ pub fn update(st: &mut State, cx: &mut Cx, msg: Msg) -> Task<Message> {
                 ewe::focus::to(reply_id())
             }
         }
-        Msg::Reply(t) => {
+        Msg::Reply(Private(t)) => {
             st.reply = t;
             Task::none()
         }
@@ -104,13 +117,18 @@ pub fn update(st: &mut State, cx: &mut Cx, msg: Msg) -> Task<Message> {
                     m(Msg::Sent {
                         id: id.clone(),
                         shown,
-                        to: to.clone(),
+                        to: Private(to.clone()),
                         r,
                     })
                 },
             )
         }
-        Msg::Sent { id, shown, to, r } => {
+        Msg::Sent {
+            id,
+            shown,
+            to: Private(to),
+            r,
+        } => {
             let ok = notes::replied(cx, &to, &r);
             // the page shown again since: it starts over, nothing to clear
             if shown == cx.shown {
@@ -373,7 +391,7 @@ fn note_row<'a>(st: &'a State, n: &'a Note, usable: bool) -> Element<'a, Message
         let can = !st.reply.trim().is_empty() && !st.sending;
         let field = text_field(format!("Reply to {who}"), st.reply.clone())
             .id(reply_id())
-            .on_input(|v| m(Msg::Reply(v)))
+            .on_input(|v| m(Msg::Reply(Private(v))))
             .on_submit(m(Msg::Send(id.clone())))
             .on_escape(m(Msg::CancelReply))
             .width(Length::Fill);

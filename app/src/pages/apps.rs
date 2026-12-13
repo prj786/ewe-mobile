@@ -35,12 +35,12 @@ use crate::demo::Demo;
 use crate::pages::{Layers, PageMsg, Route};
 use crate::parts::{self, group, row_of};
 use crate::store::screen::{self as store, Apps, PhoneApp, SCREEN_CLASS};
-use crate::store::{StoreMsg, screen as screen_store};
+use crate::store::{Private, StoreMsg, screen as screen_store};
 
 /// The windows looked at while the page is shown.
 const POLL_WINDOWS: Duration = Duration::from_secs(3); // ewe-lint: allow — Apps.svelte's 3 s
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct State {
     pub query: String,
     pub hide_sys: bool,
@@ -55,9 +55,22 @@ pub struct State {
     pub looked_for: String,
 }
 
+/// Privacy: the search typed never reaches a `{:?}`.
+impl std::fmt::Debug for State {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("State")
+            .field("hide_sys", &self.hide_sys)
+            .field("busy", &self.busy)
+            .field("refreshing", &self.refreshing)
+            .field("menu", &self.menu)
+            .field("hover", &self.hover)
+            .finish_non_exhaustive()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Msg {
-    Query(String),
+    Query(Private<String>),
     HideSys,
     /// An app, and where: auto | here | phone.
     Open(String, &'static str),
@@ -118,7 +131,7 @@ pub fn follow(st: &mut State, cx: &mut Cx) -> Task<Message> {
 pub fn update(st: &mut State, cx: &mut Cx, msg: Msg) -> Task<Message> {
     let here = |shown: u64, cx: &Cx| shown == cx.shown;
     match msg {
-        Msg::Query(q) => {
+        Msg::Query(Private(q)) => {
             st.query = q;
             Task::none()
         }
@@ -479,7 +492,7 @@ fn bar<'a>(st: &'a State, apps: &'a Apps, name: &str, now: i64) -> Element<'a, M
     let mut items: Vec<Element<'a, Message>> = vec![
         search_field(format!("Search {} apps", list.len()), st.query.clone())
             .id(search_id())
-            .on_input(|q| m(Msg::Query(q)))
+            .on_input(|q| m(Msg::Query(Private(q))))
             .width(Length::Fill)
             .into(),
     ];
@@ -762,8 +775,8 @@ pub fn scene(st: &mut State, cx: &mut Cx, scene: &str) -> Task<Message> {
     }
     match scene {
         "apps-end" => crate::demo::scroll_end(),
-        "apps-search" => update(st, cx, Msg::Query("cal".into())),
-        "apps-search-none" => update(st, cx, Msg::Query("zzq".into())),
+        "apps-search" => update(st, cx, Msg::Query(Private("cal".into()))),
+        "apps-search-none" => update(st, cx, Msg::Query(Private("zzq".into()))),
         "apps-hide-sys" => update(st, cx, Msg::HideSys),
         "apps-menu" => update(st, cx, Msg::Menu("com.whatsapp".into())),
         "apps-opening" | "apps-opened-phone" => {

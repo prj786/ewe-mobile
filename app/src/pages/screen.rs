@@ -32,7 +32,7 @@ use crate::parts::rich::marked;
 use crate::parts::{self, group, row_of};
 use crate::parts::{Paint, act, alert, bullets, with_spinner};
 use crate::store::screen::{self as store, SCREEN_CLASS, ScreenOpts};
-use crate::store::{StoreMsg, screen as screen_store};
+use crate::store::{Private, StoreMsg, screen as screen_store};
 
 /// The link looked at again: every 3 s until it is up, every 10 s after.
 const POLL_SETUP: Duration = Duration::from_secs(3); // ewe-lint: allow — Screen.svelte's 3 s
@@ -44,7 +44,7 @@ pub const SCENE_RETRY: Duration = Duration::from_millis(200); // ewe-lint: allow
 /// The pairing code: six digits.
 const CODE_LEN: usize = 6;
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct State {
     pub code: String,
     pub pairing: bool,
@@ -57,6 +57,19 @@ pub struct State {
     pub was_connected: bool,
 }
 
+/// Privacy: the pairing code typed never reaches a `{:?}`.
+impl std::fmt::Debug for State {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("State")
+            .field("pairing", &self.pairing)
+            .field("connecting", &self.connecting)
+            .field("starting", &self.starting)
+            .field("looking", &self.looking)
+            .field("was_connected", &self.was_connected)
+            .finish_non_exhaustive()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Msg {
     /// `look()`: the link and the windows (the refresh button, on the way in).
@@ -66,7 +79,7 @@ pub enum Msg {
     PollAdb,
     PollWindows,
     /// The pairing code typed, and Pair.
-    Code(String),
+    Code(Private<String>),
     Pair,
     Paired {
         shown: u64,
@@ -236,7 +249,7 @@ pub fn update(st: &mut State, cx: &mut Cx, msg: Msg) -> Task<Message> {
         }
         Msg::PollAdb => store::poll_adb(cx),
         Msg::PollWindows => store::load_windows(cx),
-        Msg::Code(v) => {
+        Msg::Code(Private(v)) => {
             // maxlength="6"
             st.code = v.chars().take(CODE_LEN).collect();
             Task::none()
@@ -581,7 +594,7 @@ fn the_link<'a>(
             .id(code_id())
             .icon("key-round")
             .mono(true)
-            .on_input(|v| m(Msg::Code(v)))
+            .on_input(|v| m(Msg::Code(Private(v))))
             .on_submit(m(Msg::Pair))
             .width(6.0 * s.control_md);
         row![
@@ -746,9 +759,9 @@ pub fn scene(st: &mut State, cx: &mut Cx, scene: &str) -> Task<Message> {
             update(st, cx, Msg::Audio(false)),
             update(st, cx, Msg::Quality("high")),
         ]),
-        "screen-pairing-code" => update(st, cx, Msg::Code("123456".into())),
+        "screen-pairing-code" => update(st, cx, Msg::Code(Private("123456".into()))),
         "screen-pair-wrong" => {
-            let t = update(st, cx, Msg::Code("111111".into()));
+            let t = update(st, cx, Msg::Code(Private("111111".into())));
             Task::batch([t, update(st, cx, Msg::Pair)])
         }
         _ => Task::none(),

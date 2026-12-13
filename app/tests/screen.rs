@@ -182,12 +182,20 @@ fn pairing_takes_six_digits_one_try_at_a_time() {
     ));
     tap.take();
     // five digits: nothing goes
-    run.send(&mut a, &core, scr(screen::Msg::Code("12345".into())));
+    run.send(
+        &mut a,
+        &core,
+        scr(screen::Msg::Code(Private("12345".into()))),
+    );
     run.send(&mut a, &core, scr(screen::Msg::Pair));
     run.settle(&mut a, &core, SOON);
     assert!(tap.names().is_empty());
     // maxlength 6; a wrong code is the phone's refusal, said
-    run.send(&mut a, &core, scr(screen::Msg::Code("1111119".into())));
+    run.send(
+        &mut a,
+        &core,
+        scr(screen::Msg::Code(Private("1111119".into()))),
+    );
     assert_eq!(a.pages.screen.code, "111111");
     run.send(&mut a, &core, scr(screen::Msg::Pair));
     run.settle(&mut a, &core, SOON);
@@ -200,7 +208,11 @@ fn pairing_takes_six_digits_one_try_at_a_time() {
     assert_eq!(a.pages.screen.code, "111111");
     // the right code: paired, said, the link looked at again, the field empty
     tap.take();
-    run.send(&mut a, &core, scr(screen::Msg::Code("123456".into())));
+    run.send(
+        &mut a,
+        &core,
+        scr(screen::Msg::Code(Private("123456".into()))),
+    );
     run.send(&mut a, &core, scr(screen::Msg::Pair));
     run.settle(&mut a, &core, SOON);
     let names = tap.names();
@@ -223,7 +235,11 @@ fn a_pairing_that_takes_its_time_is_asked_once() {
     let (tap, core, mut run, mut a) = on("screen-pairing", Route::Screen);
     tap.take();
     tap.hang("adb_pair");
-    run.send(&mut a, &core, scr(screen::Msg::Code("123456".into())));
+    run.send(
+        &mut a,
+        &core,
+        scr(screen::Msg::Code(Private("123456".into()))),
+    );
     run.send(&mut a, &core, scr(screen::Msg::Pair));
     run.send(&mut a, &core, scr(screen::Msg::Pair));
     run.settle(&mut a, &core, SOON);
@@ -235,7 +251,11 @@ fn a_pairing_that_takes_its_time_is_asked_once() {
     run.send(&mut a, &core, Message::Go(Route::Phone));
     run.send(&mut a, &core, Message::Go(Route::Screen));
     run.settle(&mut a, &core, SOON);
-    run.send(&mut a, &core, scr(screen::Msg::Code("123456".into())));
+    run.send(
+        &mut a,
+        &core,
+        scr(screen::Msg::Code(Private("123456".into()))),
+    );
     run.send(&mut a, &core, scr(screen::Msg::Pair));
     assert!(a.pages.screen.pairing);
     run.send(
@@ -528,13 +548,13 @@ fn the_menu_opens_under_its_app_and_closes() {
 #[test]
 fn searching_and_hiding_the_system_apps() {
     let (_tap, core, mut run, mut a) = on("apps", Route::Apps);
-    run.send(&mut a, &core, app(apps::Msg::Query("cal".into())));
+    run.send(&mut a, &core, app(apps::Msg::Query(Private("cal".into()))));
     assert!(has(&a, &core, "Calculator"));
     assert!(has(&a, &core, "Calendar"));
     assert!(!has(&a, &core, "WhatsApp"));
-    run.send(&mut a, &core, app(apps::Msg::Query("zzq".into())));
+    run.send(&mut a, &core, app(apps::Msg::Query(Private("zzq".into()))));
     assert!(has(&a, &core, "No app matches"));
-    run.send(&mut a, &core, app(apps::Msg::Query(String::new())));
+    run.send(&mut a, &core, app(apps::Msg::Query(Private(String::new()))));
     run.send(&mut a, &core, app(apps::Msg::HideSys));
     assert!(has(&a, &core, "Show 3 system apps"));
     assert!(!has(&a, &core, "Digital Wellbeing"));

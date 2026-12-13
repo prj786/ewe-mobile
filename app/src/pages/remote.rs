@@ -215,7 +215,7 @@ impl Line {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct State {
     pub pad: Pad,
     pub wheel: Wheel,
@@ -236,6 +236,21 @@ pub struct State {
     pub warned: bool,
     /// which hold this is (the lift's subscription is keyed on it)
     pub holds: u64,
+}
+
+/// Privacy: the keys typed (the echo line) never reaches a `{:?}`.
+impl std::fmt::Debug for State {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("State")
+            .field("look", &self.look)
+            .field("typing", &self.typing)
+            .field("untaken", &self.untaken)
+            .field("acks_seen", &self.acks_seen)
+            .field("line", &self.line)
+            .field("warned", &self.warned)
+            .field("holds", &self.holds)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone)]
