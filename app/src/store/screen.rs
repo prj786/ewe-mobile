@@ -2,22 +2,29 @@
 //! ways, typing on the phone (state.svelte.js' "the phone's apps, and the
 //! debugging link", "the clipboard both ways", "typing on the phone").
 //!
-//! Phase 1 holds what the device change, the Phone page and the
-//! Notifications page need: `loadApps` (+ `appsSoon`, the `apps` event: the
-//! icons notifications are drawn with), `loadLauncherSetting`,
-//! `loadClipboard`, `setAutoShare`, `loadKeyboard` (+ the `keyboard` and
-//! `keyEcho` events). **The screen + apps slice** adds `refreshApps`,
-//! `loadScrcpyApps`, `openApp`, `loadAdb`, `pairAdb`, `connectAdb`,
-//! `offerTools`, `loadWindows`, `startScreen`, `stopWindow`,
-//! `setLauncherApps`, the Screen page's options (`loadScreenOpts`,
-//! `saveScreenOpts`: the app's state folder) here, and the Screen, Apps and
-//! Remote pages.
+//! Phase 1: what the device change, the Phone page and the Notifications
+//! page need — `loadApps` (+ `appsSoon`, the `apps` event: the icons
+//! notifications are drawn with), `loadLauncherSetting`, `loadClipboard`,
+//! `setAutoShare`, `loadKeyboard` (+ the `keyboard` and `keyEcho` events).
+//! The screen + apps slice: `loadAdb`, `pairAdb` / `connectAdb` (their
+//! answers: the pages ask, [`on_paired`] / [`on_connected`] take them),
+//! `offerTools`, `loadWindows` (numbered: the pages poll it), `startScreen`,
+//! `stopWindow`, `openApp`, `refreshApps`, `loadScrcpyApps`,
+//! `setLauncherApps`, and the Screen page's options ([`ScreenOpts`]:
+//! `$XDG_STATE_HOME/<app id>/screen.json`, was WebKit's localStorage
+//! `ewe-mobile.screen`; read and written off the UI thread, never in the
+//! demo).
+//!
+//! Nothing here runs by itself: every call that reaches the phone or the
+//! system (`app_open`, `screen_start`, `adb_pair` …) is a person's action
+//! on a page; the reads (`adb_status`, `windows_state`, `apps`) are what
+//! the pages poll while they are shown.
 
 use std::time::Duration;
 
 use ewe::prelude::*;
-use serde::Deserialize;
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use crate::app::Message;
 use crate::cx::{Cx, Said, after};
@@ -25,6 +32,62 @@ use crate::pic::{Pic, decode};
 
 /// `appsSoon()`'s pause.
 const SOON: Duration = Duration::from_millis(300); // ewe-lint: allow — state.svelte.js' 300 ms
+/// `startScreen`: the windows looked at again this long after scrcpy started.
+const AFTER_START: Duration = Duration::from_millis(800); // ewe-lint: allow — state.svelte.js' 800 ms
+/// `openApp` (here): … and after an app was opened in the screen window.
+const AFTER_OPEN: Duration = Duration::from_millis(1500); // ewe-lint: allow — state.svelte.js' 1500 ms
+
+/// The mirror's window class (scrcpy's `SDL_APP_ID`; hyprland.lua floats it).
+pub const SCREEN_CLASS: &str = "ewe-mobile-screen";
+
+/// The Screen page's options, each one scrcpy flag (`SCREEN_DEFAULTS`); the
+/// mirror an app opens wears them too. Saved as the page saved them
+/// (`{ screenOff, audio, stayAwake, quality, quick }`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ScreenOpts {
+    pub screen_off: bool,
+    pub audio: bool,
+    pub stay_awake: bool,
+    /// low | balanced | high
+    pub quality: String,
+    /// "Quick response" (C11)
+    pub quick: bool,
+}
+
+impl Default for ScreenOpts {
+    fn default() -> Self {
+        ScreenOpts {
+            screen_off: false,
+            audio: true,
+            stay_awake: false,
+            quality: "balanced".into(),
+            quick: false,
+        }
+    }
+}
+
+impl ScreenOpts {
+    /// api.js' `screenOptsArg`: the names the back end takes.
+    pub fn arg(&self) -> Value {
+        json!({
+            "screen_off": self.screen_off,
+            "audio": self.audio,
+            "stay_awake": self.stay_awake,
+            "quality": if self.quality.is_empty() { "balanced" } else { self.quality.as_str() },
+            "quick": self.quick,
+        })
+    }
+}
+
+/// Where the options live: the app's state folder.
+const OPTS_FILE: &str = "screen.json";
+
+fn opts_read() -> ScreenOpts {
+    ewe::desktop::AppState::new(<crate::Mobile as ewe::app::App>::ID)
+        .load::<ScreenOpts>(OPTS_FILE)
+        .unwrap_or_default()
+}
 
 /// One app of the phone (C2 row).
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -115,6 +178,20 @@ pub struct Screen {
     pub clip_seq: u64,
     /// bumped by each flip of the auto-share switch
     pub share_seq: u64,
+    /// The Screen page's options, once read (the window's, not the phone's).
+    pub opts: Option<ScreenOpts>,
+    /// `loadAdb`'s sequence: the Screen page asks every 3 s, the Apps page
+    /// on the way in — an older look never overwrites a newer one.
+    pub adb_seq: u64,
+    /// the adb look that is out (its sequence), 0 for none: a timer's look
+    /// waits for it (adb can take 10 s to answer; the Screen page asks
+    /// every 3)
+    pub adb_out: u64,
+    /// `loadWindows`' sequence (polled every 2 s / 3 s).
+    pub windows_seq: u64,
+    /// `loadScrcpyApps`' sequence, and whether one is out (12 s and more).
+    pub scrcpy_seq: u64,
+    pub scrcpy_out: bool,
 }
 
 impl Default for Screen {
@@ -132,20 +209,81 @@ impl Default for Screen {
             apps_soon: 0,
             clip_seq: 0,
             share_seq: 0,
+            opts: None,
+            adb_seq: 0,
+            adb_out: 0,
+            windows_seq: 0,
+            scrcpy_seq: 0,
+            scrcpy_out: false,
         }
     }
 }
 
 impl Screen {
-    /// `resetDevice()`'s part: the mirror list and the launcher setting stay.
+    /// `resetDevice()`'s part: the mirror list, the launcher setting and the
+    /// Screen page's options stay; the sequences go on counting (an answer
+    /// asked for the last phone never matches).
     pub fn reset(&mut self) {
         let windows = std::mem::take(&mut self.windows);
         let launcher = self.launcher_apps;
+        let opts = self.opts.take();
+        let (apps, soon, clip, adb, win, scrcpy) = (
+            self.apps_seq,
+            self.apps_soon,
+            self.clip_seq,
+            self.adb_seq,
+            self.windows_seq,
+            self.scrcpy_seq,
+        );
         *self = Screen {
             windows,
             launcher_apps: launcher,
+            opts,
+            apps_seq: apps,
+            apps_soon: soon,
+            clip_seq: clip,
+            adb_seq: adb,
+            windows_seq: win,
+            scrcpy_seq: scrcpy,
             ..Screen::default()
         };
+    }
+
+    /// `view.adbReady`: the debugging link is up — an app can open in the
+    /// phone's screen window here.
+    pub fn adb_ready(&self) -> bool {
+        self.adb
+            .as_ref()
+            .is_some_and(|a| a["connected"].as_bool().unwrap_or(false))
+    }
+
+    /// The link's adb serial ("" until it is connected).
+    pub fn serial(&self) -> &str {
+        self.adb
+            .as_ref()
+            .and_then(|a| a["serial"].as_str())
+            .unwrap_or("")
+    }
+
+    /// `view.eweOnPhone`: the phone runs ewe Mobile for Android (it sent its
+    /// apps list).
+    pub fn ewe_on_phone(&self) -> bool {
+        self.apps.source == "phone"
+    }
+
+    /// `view.mirroring`: this phone's mirror is up (by its adb serial when
+    /// both are known: with two phones, the other's mirror is not this one's).
+    pub fn mirroring(&self) -> bool {
+        let serial = self.serial();
+        self.windows.iter().any(|w| {
+            let ws = w["serial"].as_str().unwrap_or("");
+            w["class"] == SCREEN_CLASS && (ws.is_empty() || serial.is_empty() || ws == serial)
+        })
+    }
+
+    /// The options as they stand (the defaults until read).
+    pub fn opts(&self) -> ScreenOpts {
+        self.opts.clone().unwrap_or_default()
     }
 }
 
@@ -192,6 +330,53 @@ pub enum Msg {
         device: String,
         r: Result<bool, String>,
     },
+    /// `loadAdb()`.
+    LoadAdb,
+    AdbLoaded {
+        device: String,
+        seq: u64,
+        r: Result<Value, String>,
+    },
+    /// `loadWindows()`.
+    LoadWindows,
+    WindowsLoaded {
+        seq: u64,
+        r: Result<Value, String>,
+    },
+    /// `loadScrcpyApps(refresh)`'s answer.
+    ScrcpyLoaded {
+        device: String,
+        seq: u64,
+        r: Result<Box<AppsAnswer>, String>,
+    },
+    /// `refreshApps()`'s answer.
+    AppsRefreshed(Result<(), String>),
+    /// `offerTools()`.
+    OfferTools,
+    ToolsOffered(Result<bool, String>),
+    /// `startScreen(opts)`'s answer: opened | focused | running.
+    Started(Result<String, String>),
+    /// `stopWindow(class)`, and its answer.
+    StopWindow(String),
+    Stopped {
+        class: String,
+        serial: String,
+    },
+    /// `openApp(a, where)`'s answer.
+    AppOpened {
+        name: String,
+        phone: String,
+        r: Result<Value, String>,
+    },
+    /// `setLauncherApps(on)`, and its answer.
+    SetLauncher(bool),
+    LauncherSet {
+        was: bool,
+        on: bool,
+        r: Result<(), String>,
+    },
+    /// The Screen page's options, read from the state folder.
+    OptsLoaded(ScreenOpts),
 }
 
 fn m(msg: Msg) -> Message {
@@ -200,6 +385,28 @@ fn m(msg: Msg) -> Message {
 
 /// App icons are drawn 32–64 px: decoded at 128.
 const APP_ICON_PX: u32 = 128;
+
+/// An apps answer (`apps`, `apps_scrcpy`), its icons decoded — in the job
+/// that read it, never on the UI thread.
+fn answer_of(r: &Value, source: Option<&str>) -> Box<AppsAnswer> {
+    let list = r["apps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| serde_json::from_value::<PhoneApp>(v.clone()).ok())
+        .map(|mut a| {
+            a.icon = decode(&a.icon_url, APP_ICON_PX);
+            a
+        })
+        .collect();
+    Box::new(AppsAnswer {
+        source: source
+            .unwrap_or_else(|| r["source"].as_str().unwrap_or(""))
+            .to_string(),
+        list,
+        updated: r["updated"].as_i64().unwrap_or(0),
+    })
+}
 
 /// `loadApps()`.
 pub fn load_apps(cx: &mut Cx) -> Task<Message> {
@@ -214,21 +421,7 @@ pub fn load_apps(cx: &mut Cx) -> Task<Message> {
     Task::perform(
         async move {
             let r = api.apps(&d).await?;
-            let list = r["apps"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|v| serde_json::from_value::<PhoneApp>(v.clone()).ok())
-                .map(|mut a| {
-                    a.icon = decode(&a.icon_url, APP_ICON_PX);
-                    a
-                })
-                .collect();
-            Ok(Box::new(AppsAnswer {
-                source: r["source"].as_str().unwrap_or("").to_string(),
-                list,
-                updated: r["updated"].as_i64().unwrap_or(0),
-            }))
+            Ok(answer_of(&r, None))
         },
         move |r| {
             m(Msg::AppsLoaded {
@@ -299,11 +492,203 @@ pub fn load_keyboard(cx: &mut Cx) -> Task<Message> {
     })
 }
 
+/// A timer's `loadAdb()`: none while a look is out.
+pub fn poll_adb(cx: &mut Cx) -> Task<Message> {
+    if cx.store.screen.adb_out != 0 {
+        return Task::none();
+    }
+    load_adb(cx)
+}
+
+/// `loadAdb()`: what the debugging link is (tools, paired, connected,
+/// the phone's Wireless debugging services). A look only.
+pub fn load_adb(cx: &mut Cx) -> Task<Message> {
+    let device = cx.device_id();
+    if device.is_empty() {
+        return Task::none();
+    }
+    cx.store.screen.adb_seq += 1;
+    let seq = cx.store.screen.adb_seq;
+    cx.store.screen.adb_out = seq;
+    let api = cx.api.clone();
+    let d = device.clone();
+    Task::perform(async move { api.adb_status(&d).await }, move |r| {
+        m(Msg::AdbLoaded {
+            device: device.clone(),
+            seq,
+            r,
+        })
+    })
+}
+
+/// `loadWindows()`: which scrcpy windows of ours are up, and which just
+/// ended (said in a toast).
+pub fn load_windows(cx: &mut Cx) -> Task<Message> {
+    cx.store.screen.windows_seq += 1;
+    let seq = cx.store.screen.windows_seq;
+    let api = cx.api.clone();
+    Task::perform(async move { api.windows_state().await }, move |r| {
+        m(Msg::WindowsLoaded { seq, r })
+    })
+}
+
+/// `loadScrcpyApps(refresh)`: the fallback list, what scrcpy lists (no
+/// icons; twelve seconds and more the first time).
+pub fn load_scrcpy(cx: &mut Cx, refresh: bool) -> Task<Message> {
+    let device = cx.device_id();
+    let s = &mut cx.store.screen;
+    s.apps.ready = false;
+    s.apps.error.clear();
+    s.scrcpy_seq += 1;
+    s.scrcpy_out = true;
+    let seq = s.scrcpy_seq;
+    let api = cx.api.clone();
+    let d = device.clone();
+    Task::perform(
+        async move {
+            let r = api.apps_scrcpy(&d, refresh).await?;
+            Ok(answer_of(&r, Some("scrcpy")))
+        },
+        move |r| {
+            m(Msg::ScrcpyLoaded {
+                device: device.clone(),
+                seq,
+                r,
+            })
+        },
+    )
+}
+
+/// `refreshApps()`: ask the phone for its list again (C1 `ewe:refresh`);
+/// the `apps` event brings it.
+pub fn refresh_apps(cx: &Cx) -> Task<Message> {
+    let api = cx.api.clone();
+    let device = cx.device_id();
+    Task::perform(async move { api.apps_refresh(&device).await }, |r| {
+        m(Msg::AppsRefreshed(r))
+    })
+}
+
+/// The options to start a mirror with: the ones read, else the file's
+/// (read in the job), else the defaults (the demo never reads it).
+fn opts_for(cx: &Cx) -> impl FnOnce() -> ScreenOpts + Send + 'static {
+    let opts = cx.store.screen.opts.clone();
+    let demo = cx.demo;
+    move || {
+        opts.unwrap_or_else(|| {
+            if demo {
+                ScreenOpts::default()
+            } else {
+                opts_read()
+            }
+        })
+    }
+}
+
+/// `startScreen(opts)`: the mirror — or the one that is up, brought forward.
+pub fn start_screen(cx: &Cx) -> Task<Message> {
+    let api = cx.api.clone();
+    let device = cx.device_id();
+    let opts = opts_for(cx);
+    Task::perform(
+        async move { api.screen_start(&device, opts().arg()).await },
+        |r| m(Msg::Started(r)),
+    )
+}
+
+/// `openApp(a, where)`: here (in the phone's screen window — the mirror
+/// comes forward, or opens with the app in it), on the phone, or wherever
+/// it can (`auto`, C3′).
+pub fn open_app(cx: &Cx, package: &str, name: &str, place: &str) -> Task<Message> {
+    let api = cx.api.clone();
+    let device = cx.device_id();
+    let opts = opts_for(cx);
+    let (package, place) = (package.to_string(), place.to_string());
+    let name = name.to_string();
+    let phone = cx.store.phone_name("the phone").to_string();
+    Task::perform(
+        async move {
+            api.app_open(&device, &package, &place, Some(opts().arg()))
+                .await
+        },
+        move |r| {
+            m(Msg::AppOpened {
+                name: name.clone(),
+                phone: phone.clone(),
+                r,
+            })
+        },
+    )
+}
+
+/// `pairAdb`'s answer (the Screen page asks, with its six digits): said,
+/// and the link looked at again.
+pub fn on_paired(cx: &mut Cx, r: &Result<String, String>) -> Task<Message> {
+    match r {
+        Ok(_) => {
+            cx.toast("Paired with the phone for debugging", Said::Success);
+            load_adb(cx)
+        }
+        Err(e) => {
+            cx.fail(e, "The phone didn’t take the code.");
+            Task::none()
+        }
+    }
+}
+
+/// `connectAdb`'s answer.
+pub fn on_connected(cx: &mut Cx, r: &Result<(), String>) -> Task<Message> {
+    match r {
+        Ok(()) => load_adb(cx),
+        Err(e) => {
+            cx.fail(e, "Couldn’t connect to the phone.");
+            Task::none()
+        }
+    }
+}
+
+/// The Screen page's options, read once (off the UI thread; the demo's
+/// are the defaults).
+pub fn load_opts(cx: &mut Cx) -> Task<Message> {
+    if cx.store.screen.opts.is_some() {
+        return Task::none();
+    }
+    if cx.demo {
+        cx.store.screen.opts = Some(ScreenOpts::default());
+        return Task::none();
+    }
+    Task::perform(async { opts_read() }, |o| m(Msg::OptsLoaded(o)))
+}
+
+/// `saveScreenOpts(opts)`: kept, and written to the state folder (a write
+/// that fails keeps them for the session, as a private window did).
+pub fn set_opts(cx: &mut Cx, opts: ScreenOpts) -> Task<Message> {
+    if cx.store.screen.opts.as_ref() == Some(&opts) {
+        return Task::none();
+    }
+    cx.store.screen.opts = Some(opts.clone());
+    if cx.demo {
+        return Task::none();
+    }
+    Task::future(async move {
+        let _ = ewe::desktop::AppState::new(<crate::Mobile as ewe::app::App>::ID)
+            .save(OPTS_FILE, &opts);
+        Message::Nothing
+    })
+}
+
 pub fn update(cx: &mut Cx, msg: Msg) -> Task<Message> {
     match msg {
         Msg::LoadApps => load_apps(cx),
         Msg::AppsLoaded { device, seq, r } => {
             if device != cx.store.device_id || seq != cx.store.screen.apps_seq {
+                return Task::none();
+            }
+            // scrcpy is reading the list (twelve seconds): "Reading the
+            // apps…" stays until it answers — a phone without a list of its
+            // own has nothing to say meanwhile
+            let none = r.as_ref().map_or(true, |a| a.source == "none");
+            if cx.store.screen.scrcpy_out && none {
                 return Task::none();
             }
             let apps = &mut cx.store.screen.apps;
@@ -445,6 +830,205 @@ pub fn update(cx: &mut Cx, msg: Msg) -> Task<Message> {
         Msg::KeyboardLoaded { device, r } => {
             if device == cx.store.device_id {
                 cx.store.screen.keyboard = r.unwrap_or(false);
+            }
+            Task::none()
+        }
+        Msg::LoadAdb => load_adb(cx),
+        Msg::AdbLoaded { device, seq, r } => {
+            if seq == cx.store.screen.adb_out {
+                cx.store.screen.adb_out = 0;
+            }
+            if device != cx.store.device_id || seq != cx.store.screen.adb_seq {
+                return Task::none();
+            }
+            let now = crate::format::now_ms(cx.demo);
+            let s = &mut cx.store.screen;
+            s.adb = Some(match r {
+                Ok(v) => v,
+                Err(e) => json!({
+                    "tools": { "adb": false, "scrcpy": false },
+                    "paired": false,
+                    "connected": false,
+                    "error": e,
+                }),
+            });
+            s.adb_at = now;
+            Task::none()
+        }
+        Msg::LoadWindows => load_windows(cx),
+        Msg::WindowsLoaded { seq, r } => {
+            // the page keeps what it had when the look failed
+            let Ok(v) = r else {
+                return Task::none();
+            };
+            // a window that ended is said once, whichever look found it
+            for d in v["died"].as_array().into_iter().flatten() {
+                let ok = d["ok"].as_bool().unwrap_or(false);
+                let words = d["words"].as_str().unwrap_or("");
+                if !ok || !words.is_empty() {
+                    let title = d["title"].as_str().unwrap_or("");
+                    let end = if words.is_empty() {
+                        ".".to_string()
+                    } else {
+                        format!(": {words}")
+                    };
+                    cx.toast(
+                        format!("**{title}** closed{end}"),
+                        if ok { Said::Info } else { Said::Warning },
+                    );
+                }
+            }
+            if seq == cx.store.screen.windows_seq {
+                cx.store.screen.windows = v["windows"].as_array().cloned().unwrap_or_default();
+            }
+            Task::none()
+        }
+        Msg::ScrcpyLoaded { device, seq, r } => {
+            if device != cx.store.device_id || seq != cx.store.screen.scrcpy_seq {
+                return Task::none();
+            }
+            let s = &mut cx.store.screen;
+            s.scrcpy_out = false;
+            match r {
+                Ok(a) => {
+                    s.apps = Apps {
+                        source: a.source,
+                        list: a.list,
+                        ready: true,
+                        updated: a.updated,
+                        fallback: true,
+                        error: String::new(),
+                    };
+                }
+                Err(e) => {
+                    s.apps.ready = true;
+                    s.apps.error = e;
+                }
+            }
+            Task::none()
+        }
+        Msg::AppsRefreshed(r) => {
+            match r {
+                Ok(()) => cx.toast("Asked the phone for its apps", Said::Info),
+                Err(e) => cx.fail(&e, "Couldn’t ask the phone for its apps."),
+            }
+            Task::none()
+        }
+        Msg::OfferTools => {
+            let api = cx.api.clone();
+            Task::perform(async move { api.tools_offer().await }, |r| {
+                m(Msg::ToolsOffered(r))
+            })
+        }
+        Msg::ToolsOffered(r) => {
+            match r {
+                Ok(true) => {}
+                Ok(false) => cx.toast(
+                    "Komble isn’t installed. Install android-tools and scrcpy with pacman.",
+                    Said::Warning,
+                ),
+                Err(e) => cx.fail(&e, "Couldn’t open Komble."),
+            }
+            Task::none()
+        }
+        Msg::Started(r) => match r {
+            Ok(how) => {
+                let phone = cx.store.phone_name("the phone").to_string();
+                cx.toast(
+                    if how == "opened" {
+                        format!("Mirroring **{phone}** in its own window")
+                    } else {
+                        format!("**{phone}**’s screen is already open — it’s in front now")
+                    },
+                    Said::Success,
+                );
+                after(AFTER_START, m(Msg::LoadWindows))
+            }
+            Err(e) => {
+                cx.fail(&e, "Couldn’t start the mirror.");
+                Task::none()
+            }
+        },
+        Msg::StopWindow(class) => {
+            // this phone's mirror (its adb serial, when the link knows it)
+            let serial = cx.store.screen.serial().to_string();
+            let api = cx.api.clone();
+            let (c, s) = (class.clone(), serial.clone());
+            Task::perform(
+                async move { api.window_stop(&c, Some(&s)).await },
+                move |_| {
+                    // it may have closed by itself: either way it is gone
+                    m(Msg::Stopped {
+                        class: class.clone(),
+                        serial: serial.clone(),
+                    })
+                },
+            )
+        }
+        Msg::Stopped { class, serial } => {
+            cx.store.screen.windows.retain(|w| {
+                let ws = w["serial"].as_str().unwrap_or("");
+                !(w["class"] == class.as_str()
+                    && (serial.is_empty() || ws.is_empty() || ws == serial))
+            });
+            load_windows(cx)
+        }
+        Msg::AppOpened { name, phone, r } => match r {
+            Ok(v) if v["where"] == "here" => {
+                let opened = v["mirror"] == "opened";
+                cx.toast(
+                    if opened {
+                        format!("Opening **{name}** in {phone}’s screen window…")
+                    } else {
+                        format!("**{name}** is in {phone}’s screen window")
+                    },
+                    if opened { Said::Info } else { Said::Success },
+                );
+                after(AFTER_OPEN, m(Msg::LoadWindows))
+            }
+            Ok(_) => {
+                cx.toast(format!("**{name}** opened on {phone}"), Said::Success);
+                Task::none()
+            }
+            Err(e) => {
+                cx.fail(&e, &format!("Couldn’t open {name}."));
+                Task::none()
+            }
+        },
+        Msg::SetLauncher(on) => {
+            let was = cx.store.screen.launcher_apps;
+            if was == on {
+                // the switch shows this already: nothing to send
+                return Task::none();
+            }
+            cx.store.screen.launcher_apps = on;
+            let api = cx.api.clone();
+            Task::perform(
+                async move { api.set_launcher_setting(on).await },
+                move |r| m(Msg::LauncherSet { was, on, r }),
+            )
+        }
+        Msg::LauncherSet { was, on, r } => {
+            match r {
+                Ok(()) => cx.toast(
+                    if on {
+                        "The phone’s apps show in the launcher"
+                    } else {
+                        "The phone’s apps are hidden from the launcher"
+                    },
+                    Said::Success,
+                ),
+                Err(e) => {
+                    cx.store.screen.launcher_apps = was;
+                    cx.fail(&e, "Couldn’t change that setting.");
+                }
+            }
+            Task::none()
+        }
+        Msg::OptsLoaded(o) => {
+            // a choice made meanwhile stands
+            if cx.store.screen.opts.is_none() {
+                cx.store.screen.opts = Some(o);
             }
             Task::none()
         }
