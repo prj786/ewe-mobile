@@ -55,11 +55,345 @@ before any release whether they ship.
 | 3 | merge, parity shots, measurements, a read-only review (Fable), fixes, switch checklist | lead + agents |
 | 4 | switch + release — **only when the owner says** (the repo is private; ewe Mobile is not in `[ewe]`) | lead |
 
-## The contract inventory
+## The contract inventory (who calls ewe Mobile, what it reads, writes and runs)
 
-(phase 0.)
+Checked 2026-12-13 (phase 0) against `feat/feature-rich` + the plan (`649c9f1`: `src/`,
+`src-tauri/src/`, `packaging/`, `PKGBUILD`) and with `git grep` on HEAD of ewe (`92ffdeb`, 0.56),
+ewe-plugin-phone (`6dbd861`, 1.2.1 — the same files as ewe's `plugins/ewe.phone/`), ewe-apps
+(`5971cb2`), ewe-web (`5e76b38`), ewe-browser (`4c92978` + its unmerged `feat/send-to-phone`),
+ewe-browser-next, ewe-companion (`c13e451`), ewe-connector-android (`main` `ce3f5be1` +
+`feat/feature-rich`), eep (`main`), ewe-repo (`426efd6`), ewe-os (`286872b`), the site
+(`271d711`), libewe (`0fa4886`), ewe-settings, Komble. Line numbers are those files at those
+commits.
+
+**The binary and the window**
+
+| contract | who relies on it | the libewe app |
+|---|---|---|
+| `/usr/bin/ewe-mobile` (package `ewe-mobile`; PKGBUILD: depends `webkit2gtk-4.1 gtk3 kdeconnect sshfs`, optdepends `ewe ewe-apps android-tools scrcpy`, `conflicts=('eep<0.4.1beta')` — older eep made an `~/Applications` card of every C4 entry; hicolor 32/64/128/256 PNG + `io.github.prj786.ewe-mobile.svg`) | ewe.phone bridge `kdeconnect-bridge.py:518` (`shutil.which("ewe-mobile")` → the `tools` event → `Phone.eweMobileInstalled`; the dock popup's Mirror screen / Open ewe Mobile only show then, `Popup.qml:212-219`); ewe-apps Files `apps/files/src/services/phone.rs` (on `PATH`?); ewe-repo `publish.yml:27,110,170-179` (opt-in like ewe-safe: the release asset, a warning while the repo is private); ewe-os `installer/src/lib/firstparty.js:15` (offered from the repo) | binary `ewe-mobile-next` → `ewe-mobile` at the switch; drop `webkit2gtk-4.1` from depends then; keep `conflicts eep<0.4.1beta` |
+| desktop entry `io.github.prj786.ewe-mobile.desktop`: `Name=ewe Mobile`, `GenericName=Phone`, `Exec=ewe-mobile`, `Icon=io.github.prj786.ewe-mobile`, `Categories=Utility;`, `Keywords=phone;mobile;android;sms;…;kdeconnect;ewe;ewe-mobile;`, **`StartupWMClass=ewe-mobile`** | the shell: `Globals.qml:260/272` `entryForClass("ewe-mobile")` = "is ewe Mobile installed" (a phone notification's click goes to the app only then) and its icon is the fallback for phone notification cards without a picture (`phoneAppIcon`); `Page.qml:46` (Quick settings' Mobile page shows its "open" button only then) | unchanged file; the app id must stay `ewe-mobile` |
+| Wayland app id = `ewe-mobile` (Tauri's `app.enableGTKAppId` is off, so GTK takes the program name — the binary's; a binary named `ewe-mobile-next` is `ewe-mobile-next`) | `Shell.focusApp(["ewe-mobile"])` right after every exec (`Page.qml:39`, `Phone.qml:283`) | `App::ID = "ewe-mobile"` at the switch |
+| window: title **`ewe Mobile`**, 1040×700, centred, **undecorated**, no minimum size (`lib.rs:88-110`: a tiled window smaller than its minimum drew squeezed with the pointer off) | Hyprland has **no rule** for this window (`hyprland.lua` matches only `^ewe-mobile-screen$`): it tiles at its tile's size — the narrow layouts are the everyday ones | same; no min size; the narrow tiers below |
+| one instance (`tauri-plugin-single-instance` 2, D-Bus): a second launch shows, unminimizes and focuses the window; a `--page` on it is stored and the page told (`page` event → `take_page`) (`lib.rs:135-146`) | every `ewe-mobile --page <id>` below execs blindly and relies on the hand-off | libewe's single instance with the argv; the running app goes to the page |
+| no tray, no autostart, quits when the window closes; on close, `adb kill-server` **only if this app started the adb server and no mirror of ours runs** (`lib.rs:164-176`) | — | same (see "Child processes") |
+| panics go to the journal: `journalctl -t ewe-mobile -p crit` (`crash.rs`, native journal datagram) | the owner's debugging | keep |
+| `--version` → `{"ok":true,"name":"ewe-mobile","product":"ewe Mobile","version":…}` | `tests/smoke.sh`; house rule 5 | libewe's (adds `"toolkit"`) |
+| the rail's foot: `ewe Mobile <version>` (Tauri `getVersion()`, the package's version) | — | same words |
+
+**Launch flags** (public API, house rule 4; `lib.rs:9-27` is the list). Dispatch order (`lib.rs:112-133`):
+`--send-text`/`--send` (`send::headless`, first: a text may look like any flag), `--watch-here`/
+`--watch-on-phone`, `--version`/`-V`, `--status`, then `--apps`/`--open-app`/`--screen`/`--adb-status`
+(`screen::headless`); only then the window. **Every verb before the window prints one JSON line and
+exits 0, opens no window, never starts kdeconnectd (a passive bus handle: calls go to the daemon's
+unique name, which nothing is activated for), and does not go through the single instance** — any
+number may run beside a window. Failures: `{"ok":false,"error":"<code>","message":"<words>"}`.
+
+| flag | does | callers |
+|---|---|---|
+| `ewe-mobile` | the window (Phone, or Devices = the welcome when nothing is paired) | the launcher (desktop entry) |
+| `--page <id>` / `--page=<id>` (the first wins; an unknown id is no page) | the window on that page; ids (`lib.rs:52-63`, the page's `PAGES` in `state.svelte.js:14-25`; rail order, Ctrl+1…9 = the first nine *visible*): `phone messages contacts notifications media files screen apps remote devices` | **`phone`**: ewe.phone Popup "Open ewe Mobile" (`Phone.openEweMobile("phone")`, `Popup.qml:219`; `Phone.qml:281-283`) and Quick settings' Mobile page while it shows the phone (`Page.qml:80`); **`messages`**: the same button while the page shows messages (`Page.qml:80`); **`notifications`**: a click on a phone notification card — banner or Quick settings list — when the entry exists (`Globals.qml:268-280`); the site documents `--page messages` (`docs/apps/mobile/+page.svelte:116-118`). The other seven have no caller found; they are public by declaration (the lib.rs comment) — keep all ten |
+| `--status` | `{"ok":true,"installed","running","name","id","devices":[{id,name,type,reachable,paired,pairState,pairRequested,pairRequestedByPeer,verificationKey,supported,loaded,battery,signal}]}` (`kdc.rs:243-257`); `{"ok":false,"error":"no session bus: …"}` | **ewe-apps Files** (main, libewe): "Send to <phone>" asks when a menu opens (6 s limit), keeps `paired && reachable` with an id `[A-Za-z0-9_]{…}` (`phone.rs:75-110`, `menus.rs:222`); ewe-browser `feat/send-to-phone` (unmerged, `phones.ts:21-39`); ewe-apps `feat/send-to-phone` (the Tauri Files/Viewer/Player, unmerged); the site |
+| `--send <path\|url>… [--device <id>] [--]`, `--send=<x>` (C7) | files as `file://` URLs through `share.shareUrls`, `http(s)` links through `share.shareUrl`; `{"ok":true,"device","name","sent":[…],"failed":[{"target","error":"not-a-file\|bad-url"}]}`; errors `no-device away nothing-to-send` (`send.rs`) | **Files** `phone.rs:195-205`: `--send <paths…> --device <id>`, 90 s limit (`menus.rs:423`); browser branch: `--send <url> --device <id>` (`page-menu.ts:56`) |
+| `--send-text <text> [--device <id>]` (C7) | `share.shareText` (the phone's clipboard); `{"ok":true,"device","name"}` | none found |
+| `--watch-here [--device <id>]` (C8) | `{"ok":true,"via":"web","url","title","paused"}` / `{"ok":true,"via":"screen"}` / `{"ok":false,"error":"cannot-move","via":"search","url","message"}`; errors `no-device away nothing-playing cannot-move` (`watch.rs:11-19`) | none outside (the Media page's button runs the same code in-process) |
+| `--watch-on-phone [--device <id>]` (C8) | the PC's playing MPRIS player → `share.shareUrl` to the phone at its position, then `Pause` here; `{"ok":true,"url","player"}`; errors `no-device away nothing-playing no-url`; nothing to move → `ping.sendPing("Nothing on <PC> can move to the phone")` | **kdeconnectd**, from the runcommand entry ewe Mobile writes (below), when the phone's ewe Mobile for Android Media screen asks (`EweCommandKeys.kt`, `WatchHere.kt` on its `feat/feature-rich`) — run with `/bin/sh -c` |
+| `--apps [--device <id>]` (C3) | `{"ok":true,"device","deviceName","reachable","adb","source","updated","apps":[C2 rows]}`; **writes C2, C4 and the runcommand entry, and when the adb link is up grants the phone's clipboard permission (`clip::ensure_once`)** — not a read-only verb | none found |
+| `--open-app <package> [--here\|--phone] [--device <id>]` (C3′) | here = in the phone's screen window (the app started over adb, the mirror focused — or the mirror opened with `--start-app=`); phone = C1 `triggerCommand(<package>)`; neither = here when adb is connected; JSON gains `"window":"screen"`; errors `no-device away no-adb-tools adb-not-paired adb-not-connected unknown-app scrcpy-failed` | **ewe.phone bridge** `open_app` (`kdeconnect-bridge.py:552-560`: `--open-app <pkg> --device <id>` + `--here` for "here"; "phone" triggers C1 itself, never `--phone`; 25 s limit, reads the LAST JSON line, `ok`/`error`(≤40)/`message`, no JSON → the exit code); the **C4 launcher entries** `Exec=ewe-mobile --open-app <pkg>` (written by ewe Mobile) |
+| `--screen [--device <id>]` (C3) | the mirror: `{"ok":true,"class":"ewe-mobile-screen","title":<phone name>,"pid","mirror":"opened\|focused\|running"}`; grants the clipboard like `--apps` | **ewe.phone bridge** `mirror` (`:562-567`, the dock popup's Mirror screen); `ewe-mobile-screen.desktop` `Exec=ewe-mobile --screen` (NoDisplay) |
+| `--adb-status [--device <id>]` (C3) | `{"ok":true,"tools":{adb,scrcpy,packages},"paired","connected","serial","model","services":[…],"devices":[…]}` (`adb.rs:332-380`); only looks | none found |
+
+**Windows that are not the main one** (scrcpy, SDL3: the class is `SDL_APP_ID`, `adb.rs:969-985`)
+
+| class / title | who relies on it | the libewe app |
+|---|---|---|
+| `ewe-mobile-screen`, title = the phone's name (one line, ≤120 chars, no control chars; `"Phone"` when empty) | `hyprland.lua:853-864`: `float`, `center`, `size = {"monitor_h*0.36", "monitor_h*0.8"}`; the C4 `ewe-mobile-screen.desktop` (`StartupWMClass=ewe-mobile-screen`) gives it the dock/Overview icon; the app finds it with `hyprctl -j clients` (3 s, only with `HYPRLAND_INSTANCE_SIGNATURE`) and focuses it with the Lua dispatch `hl.dsp.focus({ window = "address:…" })` (bringing it back from `special:minimized`/`special:pen` first, `adb.rs:819-850`) | same env, same args, same dispatch |
+| ~~`ewe-mobile-app-<package>`~~ | gone since C3′ (an app opens inside the mirror); `hyprland.lua:855-856` and ewe's `CLAUDE.md:688` still mention it — no rule matches it | nothing to keep |
+| the mirror is found by `/proc`: a process whose argv[0..1] base is `scrcpy`, whose environ has `SDL_APP_ID=ewe-mobile-screen` and this session's `XDG_RUNTIME_DIR`; its `--serial=` says which phone (`adb.rs:853-913`) — "is the mirror open?" holds before its window maps and outside Hyprland, for mirrors anyone started (the dock, a launcher entry) | the Screen/Apps pages' Mirroring/Stop, `--open-app`'s focus-or-open | same |
+
+scrcpy arguments (`adb.rs:569-632`): `--serial=<s> --window-title=<t>`; quality low `--max-size=1024
+--video-bit-rate=2M --max-fps=30` / balanced (default) `--max-size=1600 --video-bit-rate=6M` / high
+`--video-bit-rate=12M`; sound on: smooth `--audio-buffer=150 --video-buffer=100` or Quick response
+`--audio-buffer=100`; off `--no-audio`; `--turn-screen-off`, `--stay-awake`, `--keep-active` (an app
+opened on a phone that was asleep), `--start-app=<package>` (no `+`: never force-stops). Never
+`--no-clipboard-autosync`, never `--audio-source`. Env `SDL_APP_ID=<class>`, `SDL_VIDEODRIVER=wayland`;
+stderr to `$XDG_RUNTIME_DIR/ewe-mobile/<class>.log` (its last ERROR/WARN line is what the page says
+when a window dies). The Screen page's options persist in WebKit localStorage `ewe-mobile.screen`
+(`{screenOff, audio, stayAwake, quality, quick}`); the mirror an app opens wears them too.
+
+**Files on disk** (`$XDG_*` with their defaults; "C<n>" = `docs/ECOSYSTEM.md` / `FEATURE-RICH.md`)
+
+| file | ewe Mobile | others |
+|---|---|---|
+| `$XDG_CACHE_HOME/ewe-mobile/<deviceId>/apps.json` + `icons/<package>.png` (C2: `{v:1, device, deviceName, updated, apps:[{package,name,sys,icon}]}`, sorted by name, atomic temp+rename, icons rewritten only when the bytes change, a package that left loses its icon; device id `[A-Za-z0-9_]{1,128}`) | writes on every look at a phone in reach that sends an ewe list (the window, `--apps`, the `apps`/`devices` events' housekeeping); reads (Apps page, away) | **the ewe.phone bridge writes the same files** (`phone_apps.py:8-40`, whoever sees `commandsChanged` first) and reads them for the dock popup's grid; the C4 entries point their `Icon=` at the icons |
+| `$XDG_CACHE_HOME/ewe-mobile/<deviceId>/clipboard.json` (`{v:2, state: granted\|missing\|no-app, app, at}`: "granted" stands a day, the others ten minutes; a dropped link is never written) | reads/writes (`clip.rs:121-160`) | — |
+| `$XDG_DATA_HOME/applications/ewe-mobile-app-<package>.desktop` (C4: `Name=<app>`, `GenericName=On <phone>`, `Comment=Opens on this PC from your phone`, `Icon=<C2 icon>` or `io.github.prj786.ewe-mobile`, `Exec=ewe-mobile --open-app <package>`, `Categories=X-EweMobilePhone;`, `X-Ewe-Mobile-App=<deviceId>`, `X-Eep-Skip=true`, `NoDisplay=` the launcher setting) + `ewe-mobile-screen.desktop` (`Name=<phone> screen`, `Exec=ewe-mobile --screen`, `StartupWMClass=ewe-mobile-screen`, `NoDisplay=true`) — `apps.rs:403-530` | writes with C2; deletes entries of packages that left; all of a phone's go when it is unpaired (`prune`); only files named `ewe-mobile-*.desktop` **carrying the mark** are ever written over or deleted | the launcher (Super+D: "WhatsApp · On Pixel 9"); **eep skips them** (`X-Eep-Skip`, `crates/eep/src/system/mod.rs:47-48`, eep ≥ 0.4.1) |
+| `$XDG_CONFIG_HOME/kdeconnect/<deviceId>/kdeconnect_runcommand/config` (C8: QSettings INI, `[General] commands=@ByteArray(<JSON>)`; **merged**: every other entry kept, ours set — `"ewe-watch-on-phone": {"name":"Watch here (ewe)","command":"ewe-mobile --watch-on-phone --device <id>"}`; nothing written when already there) then the signal `org.kde.kdeconnect.config.configChanged` on `/kdeconnect/<id>/kdeconnect_runcommand` | writes when it sees a paired phone sending an ewe list (`runcommand.rs`, from `apps::sync`) | kdeconnectd re-reads and sends the list to the phone; ewe Mobile for Android hides `ewe-` keys |
+| `$XDG_CONFIG_HOME/kdeconnect/<deviceId>/kdeconnect_clipboard/config` (key `autoShare`, default on) + `configChanged` on `/kdeconnect/<id>/kdeconnect_clipboard` | reads (here → phone on/off), writes from the Phone page's switch (`clip.rs:245-420`) | kdeconnectd's clipboard plugin |
+| `$XDG_DATA_HOME/kpeoplevcard/kdeconnect-<deviceId>/*.vcf` | reads (Contacts, the names in Messages; readable while the phone is away) — `contacts.rs` | kdeconnectd writes them |
+| `~/.config/quickshell/user-theme.json` | reads as a whole, every 4 s and on focus, as the theme's change key (`App.svelte:26,109`) | the shell / ewe Settings |
+| `ewe.conf` key **`mobile.launcher_apps`** (bool, default true) | via `ewe-conf get` / `ewe-conf set --no-hooks` only (rule 1; `apps.rs:532-575`; 15 s limit); without ewe-conf the setting cannot be changed ("has nowhere to live") | libewe's ewe-conf schema knows it (`schema.rs:238,438,719`) |
+| `~/.android/adb_known_hosts.pb` | read only (`adb.rs:320`: is this phone paired with adb?) — adb's keys stay adb's | adb |
+| `$XDG_RUNTIME_DIR/ewe-mobile/<class>.log` | scrcpy's stderr (written by scrcpy, read back) | — |
+| `/proc/*/{cmdline,environ}` | read (the mirror, above; the scrcpy pids `window_stop` may kill) | — |
+| WebKit localStorage (`~/.local/share/io.github.prj786.ewe-mobile/…`): `ewe-mobile.device` (the phone in use, when several) and `ewe-mobile.screen` (the Screen options) | read/write | the native app needs a small state file (or reads these once) |
+
+**Programs it runs** (argv only, never a shell; `tools.rs`, `adb.rs`; `ewe-theme`/`ewe-conf` are found by
+`ewe_tool`: `$EWE_REPO/bin`, `~/.local/share/ewe/bin`, `~/.config/quickshell/../../bin`, `/usr/bin` —
+and run as `python3 <tool>`; the others on `PATH`)
+
+| program | for | limit |
+|---|---|---|
+| `python3 ewe-theme show ewe` (`LANG=C`) | the look: at start, on window focus, when `user-theme.json` changes; only the newest answer lands (a sequence number) | none (!) |
+| `python3 ewe-conf get\|set --no-hooks mobile.launcher_apps …` | the launcher setting (read at every window start) | 15 s |
+| `adb start-server`, `adb mdns services`, `adb devices -l`, `adb pair <host>:<port> <code>`, `adb connect <host>:<port>`, `adb -s <serial> shell …` (only constants and checked ids reach the phone's shell: `cmd package resolve-activity --brief …`, `am start`/`monkey`, `dumpsys power\|window`, `input keyevent KEYCODE_WAKEUP`, `pm list packages`, `dumpsys package`, `appops get\|set`, `pm grant … READ_LOGS`), `adb kill-server` | the debugging link (Screen, Apps, `--open-app`, the clipboard grant) | 10 s (QUICK), 25 s (pair/connect), 60 s (`scrcpy --list-apps`, which took 12.5 s on the owner's phone) |
+| `scrcpy …` (above), `scrcpy --list-apps` | the mirror; the Apps fallback list for the stock app (cached a day) | detached / 60 s |
+| `hyprctl -j clients`, `-j activeworkspace`, `dispatch <Lua>` | finding and focusing the mirror (only inside Hyprland) | 3 s |
+| `kill -TERM <pid>` | Stop (this phone's mirror only, by its `--serial=`) | — |
+| `curl` (argv, `https://www.youtube.com/results?search_query=…`, ≤ 8 MB) | Watch here: find the YouTube video | 8 s (+2) |
+| `ewe-browser open <url>` (fallback `xdg-open`), `ewe-browser status`, `ewe-browser tabs` | Watch here (open the video); `--watch-on-phone` (the ewe browser's MPRIS has no URL) | 10 s |
+| `ewe-files-app <dir>` / `ewe-files-app --select=<path>`, else `xdg-open` | open the mounted storage; Received → Open / Show in folder; an attachment once saved | detached |
+| `/usr/bin/komble --search=<android-tools\|scrcpy>` | "Install with Komble" (`false` = no Komble → a warning toast) | detached |
+| `/usr/bin/kdeconnectd` (only when D-Bus activation of `org.kde.kdeconnect` failed, never with `EWE_MOBILE_NO_DAEMON`) | Start it / boot | detached |
+| the file chooser (`tauri-plugin-dialog`, GTK/portal, title "Send to phone", several files) | Send files… | blocking, off the UI thread |
+
+**D-Bus** (session bus; every call 20 s at most — `ANSWER`, `bus.rs:74-77` — but `sftp.mountAndWait` 45 s;
+`EWE_MOBILE_NO_DAEMON=1` = never start kdeconnectd, not even by addressing its name)
+
+- `org.kde.kdeconnect` `/modules/kdeconnect` (`org.kde.kdeconnect.daemon`): `devices`, `announcedName`,
+  `selfId`, `setAnnouncedName`, `forceOnNetworkChange` (Look again).
+- `…/devices/<id>` (`org.kde.kdeconnect.device`): properties via `GetAll` (`name type isReachable
+  isPaired pairState isPairRequested isPairRequestedByPeer verificationKey supportedPlugins`),
+  `loadedPlugins`, `requestPairing acceptPairing cancelPairing unpair`, `isPluginEnabled
+  setPluginEnabled("kdeconnect_<id>", b)`; sub-objects: `battery`, `connectivity_report`,
+  `notifications` (`activeNotifications`; `/notifications/<id>`: `dismiss`, `sendReply`),
+  `conversations` (`activeConversations requestAllConversationThreads requestConversation(thread,
+  start, end) replyToConversation sendWithoutConversation requestAttachmentFile`), `contacts`
+  (`synchronizeRemoteWithLocal`), `mprisremote` (properties; `sendAction`; `Set` volume / position /
+  player), `share` (`shareUrl shareUrls shareText`; `tel:` URLs dial), `findmyphone.ring`,
+  `ping.sendPing`, `clipboard.sendClipboard` (+ `isAutoShareDisabled`), `sftp` (`isMounted mountAndWait
+  getMountError getDirectories mountPoint unmount`), `remotekeyboard` (`sendKeyPress` with seven
+  arguments incl. sendAck; the `remoteState` property), `remotecontrol` (`moveCursor (ii)`,
+  `sendCommand a{sv}`), `remotecommands` (`commands` bytes = C1, `triggerCommand`: `<package>`,
+  `ewe:refresh`, `ewe:clipboard`).
+- Signals: ONE match rule for the whole `/modules/kdeconnect` tree; a signal counts only when its
+  sender is the current owner of `org.kde.kdeconnect` (`events.rs:118-180`); `NameOwnerChanged` for the
+  daemon coming and going. Events the page gets (`kind`): `daemon self devices pairError battery signal
+  notifications message threadRemoved threadLoaded attachment contacts media apps call received
+  storage keyboard keyEcho`. `apps`/`devices` also trigger the C2/C4 housekeeping (and `prune` of
+  unpaired phones); `received` counts only for a file written just now (a shared link can name any
+  file); `attachment`/`received` paths are added to the set `open_file` may open.
+- Emitted by ewe Mobile: `org.kde.kdeconnect.config.configChanged` (runcommand, clipboard, above).
+- MPRIS (`--watch-on-phone`): every `org.mpris.MediaPlayer2.*` but `…kdeconnect` and `…playerctld`;
+  `Position`, `Metadata`, `PlaybackStatus`, `Pause`; 2 s per player.
+- `org.freedesktop.DBus`: `GetNameOwner`, `StartServiceByName`, `NameOwnerChanged`.
+
+**Env**: `EWE_MOBILE_NO_DAEMON` (above), `XDG_CACHE_HOME XDG_CONFIG_HOME XDG_DATA_HOME XDG_RUNTIME_DIR
+HOME PATH`, `HYPRLAND_INSTANCE_SIGNATURE` (hyprctl only with it), `EWE_REPO` (the ewe tools), `LANG`/
+`LC_ALL` (YouTube's search language); tests only: `EWE_MOBILE_TEST_BUS EWE_MOBILE_FIXTURE
+EWE_MOBILE_TRIGGER_LOG EWE_MOBILE_YT_PAGE EWE_MOBILE_YT_SAVE FAKE_ADB_LOG`.
+
+**The clipboard** (C9): here → phone is kdeconnectd's clipboard plugin (`autoShare`, above; "Send
+clipboard" hands it over once); phone → here needs `READ_LOGS` for ewe Mobile for Android
+(`io.github.prj786.ewemobile[.debug]`), granted only over adb: `pm grant … READ_LOGS` + `appops set …
+SYSTEM_ALERT_WINDOW allow`, then `triggerCommand("ewe:clipboard")`; checked first, done once, within 4 s
+(`clip::BUDGET`); never `am force-stop` (Android would switch the app's accessibility service off).
+While mirrored, scrcpy carries the clipboard both ways. In the page: Copy number / Copy address
+(`navigator.clipboard`). **Notifications**: ewe Mobile posts none (the phone's own reach the desktop
+through kdeconnectd, C5 — the shell's); everything is an in-window toast.
+
+**Child processes**: scrcpy runs in **its own process group and outlives the window** (the window is the
+person's); adb's server outlives it unless this app started it (then `adb kill-server` at close, unless
+a mirror runs); everything else is reaped off-thread (`spawn_reaped`). A run that hangs is killed at
+its limit (`kill_on_drop`). The libewe app must not kill scrcpy when it quits.
+
+**Privacy**: SMS bodies, attachments (thumbnails as data), contacts (names, numbers, e-mails, photos as
+`data:` URLs), notifications and the call banner are held **in memory only**, while the window is open;
+all of it is dropped when another phone is chosen (`resetDevice`). On disk ewe Mobile writes only the
+apps cache, the clipboard memo, the launcher entries and the two kdeconnect configs. A page may open a
+file only if the daemon just saved it (`Allowed`) or it was dropped on the window (`Offered`, for
+`share_files`). Phone strings (app names, keys, icons, titles) are data: checked (package
+`[A-Za-z0-9._]{1,255}`, name ≤ 200, PNG ≤ 256 KB, 16–512 px, never WebP) and never put into a shell.
+
+**Dead code / not to port**: `pointer.rs` (a WebKit hover workaround); `adb::screen_args` (kept for
+callers that no longer exist); the `ewe-mobile-app-<package>` class (C3′ removed it); the drop veil's
+Tauri drag-drop plumbing becomes libewe's file drop.
+
+**Behaviour of the page** (not look — what the Rust `update` must do)
+
+- *Boot* (`state.svelte.js:194-216`): `status` → `devices`; installed but not running → start it, then
+  look 10 × 400 ms; "Connecting to the phone link…" until then; bus failure → "Couldn't reach this
+  computer's session" + Try again; not installed → "KDE Connect isn't installed"; not running → "The
+  phone link isn't running" + Start it. Nothing paired → only Devices (the welcome) is in the rail; the
+  first phone paired leads to Phone. The phone in use: the remembered one, else the first paired in
+  reach, else the first paired.
+- *Rail* (`App.svelte:28-37`): a page shows when the phone offers a feature it needs (`loaded` while in
+  reach, `supported` while away); a page whose feature is switched off on this computer shows "<Page> is
+  turned off for <phone>" + Open Devices. Messages and Notifications carry a count (99+). The plate
+  under the brand: the phone and its state in words ("Connected · 64% charging"). Below **720 px** of
+  window the rail is icons only (labels become tooltips; the plate's name and state go).
+- *Two panes* (Messages, Contacts): below **640 px of pane** one pane at a time, the detail with a back
+  button (`app.css:1266`). That is a window under 836 px with the full rail (196 px), under 688 px with
+  the icon rail (48 px).
+- *Keys*: Ctrl+1…9 the n-th visible page; Up/Down on a rail item move and open (wrapping); Messages
+  Ctrl+N (new message, only in reach), Ctrl+F (find; in one-pane mode closes the thread first);
+  Contacts Ctrl+F; the composer Enter sends, Shift+Enter is a new line (not while composing an IME
+  text); New message Esc, Up/Down, Enter (on a button: that button), Tab stays inside; the reply field
+  and Rename Esc cancel; dialogs Esc = Cancel, Tab trapped, Cancel focused first; menus
+  Up/Down/Home/End/Esc/Tab, focus back to the trigger; Remote: every key goes to the phone (paste and IME
+  text as `text_send`, ≤ 500 characters a piece).
+- *Live data*: events, not polling, for the phone; polling only: the theme key every 4 s (also while
+  hidden — no `active()` given), "x min" labels every 30 s, the media position every 500 ms while
+  playing, the Screen page's adb status every 3 s until up then 10 s and its windows every 2 s, the Apps
+  page's windows every 3 s. Debounces: devices 200 ms, notifications 150 ms, media 120 ms, apps 300 ms.
+- *Messages*: a thread opens with its newest 40 (`FIRST_LOAD`), "Show earlier messages" asks 60 more;
+  a thread that never says it loaded stops spinning after 8 s (and is asked again next time); an empty
+  answer is "no messages" only after 4 s; a sent message is "Sending…" at once, "Handed to the phone ·
+  not confirmed yet" + Hide after 30 s, "Not sent: <why>" + Try again / Discard on a refusal; it settles
+  when the phone reports a message of ours with the same text to the same people, newer than the thread
+  was (the phone's clock); a run within 5 minutes from one side reads as one turn; the list keeps its
+  place when earlier messages arrive and sticks to the end otherwise; Georgian/Unicode SMS parts are
+  counted ("Sends as 2 messages").
+- *Calls*: ringing / talking → the banner (gone after 45 s / 12 s: the daemon never says a call ended);
+  a missed call → a warning toast.
+- *Media*: the position counts on between reports; Play/Pause answers at once; sliders write on release;
+  Watch here (YouTube → the browser, else the mirror if the link is up) busy while it works.
+- *Remote*: every call queued in order (a click never overtakes its move); "didn't take that" when no
+  key echo comes within 1.5 s; one failure toast per 5 s; a finger left down is lifted when the page goes.
+- *Toasts* (`toast.svelte.js`): one at a time (a new one replaces it), bottom centre, 4 s (info,
+  success) or 8 s (warning, danger, or with an action), the 2 px timer pauses while hovered or focused,
+  Esc closes, `**name**` in weight 600.
+- *Answers that come late*: every per-device answer is dropped when another phone was chosen meanwhile
+  (`id !== app.deviceId`); devices, the clipboard and the theme carry sequence numbers; the clipboard
+  switch flipped while a look was out keeps the flip.
+
+**Risky for the port**
+
+1. Everything slow is slow for real: a hung kdeconnectd answers nothing for 20 s a call (45 s a
+   mount); `adb pair/connect` 25 s; `scrcpy --list-apps` 12+ s; `curl` 8 s; `ewe-conf` 15 s; the
+   file chooser blocks. Nothing on the UI thread; every answer tagged with the device (and a sequence)
+   so a late one never lands on a page shown again or on another phone.
+2. `ewe-theme show ewe` (a Python start, ~0.1–0.2 s) has no limit and runs on every focus — the
+   libewe runtime reads `theme-tokens.json` instead (Komble's way).
+3. The verbs `--apps` and `--screen` change things (C2/C4 files, the runcommand entry, the phone's
+   clipboard grant over adb) — a "status" call must not be built on them.
+4. The two kdeconnect config files are Qt's (QSettings INI, `@ByteArray(…)`): `runcommand.rs`'s writer
+   is round-trip tested with a real Qt reader (`tests/send.sh`, PySide6) — move it to mobile-core as is.
+5. Single instance: the headless verbs must keep running **before** it (they never hand over); the
+   window's `--page` must hand over.
+6. Signals: keep the owner check — anything on the session bus can emit a `kdeconnect`-looking signal.
+7. The mirror outlives the app; `adb kill-server` only for a server this app started.
 
 ## Shots (the recipe)
+
+```sh
+S=<scratch folder>      # ref/ new/ side/ theme-dark/ theme-light/ (XDG_CONFIG_HOMEs) perf-home/
+npm ci                  # Vite + the page, for the dev mock (node_modules stays in the worktree)
+# the old page (feat/feature-rich) from the dev mock in WebKitGTK, headless, both themes
+# (~25 min under load: one cage per theme, side by side). .dev-mock/ is made on the first run
+# from the ewe checkout beside this repo (EWE_DIR=… names another): `ewe-theme show ewe` for
+# Ewe Dark / Light, and both with every accessibility mode on.
+scripts/mock-shots.sh $S/ref
+MOCK_SCENES="messages-thread apps-menu" scripts/mock-shots.sh $S/ref   # only those
+scripts/mock-shots.sh --list > scripts/scenes.md                       # the scene table
+# the theme dirs for the libewe app and measure.sh (`build --json` writes the TOKENS FILE the
+# libewe runtime reads; the page's `theme_tokens` wants `show ewe`'s css_vars — two shapes)
+EWE=../ewe              # the ewe checkout (../../ewe from a .wt/ worktree)
+for v in dark light; do mkdir -p $S/theme-$v/quickshell
+  $EWE/bin/ewe-theme build --conf /nonexistent --scheme ewe-$v \
+    --json $S/theme-$v/quickshell/theme-tokens.json --css /dev/null; done
+# the app: every --shot scene in both themes into $S/new/<scene>-<theme>.png (phase 1 writes
+# scripts/shots.sh as Settings' did: -w<W> scenes at W×700, a11y scenes in an a11y theme dir)
+cargo build --profile fast -p ewe-mobile-next
+scripts/shots.sh target/fast/ewe-mobile-next $S
+python3 -I scripts/side.py $S                 # $S/side/<scene>-<theme>.png: old | new, the diff below
+python3 -I scripts/side.py $S phone-dark messages-thread-w560-light   # some
+# speed and memory, back to back (no network, a private bus with a stand-in daemon, a throwaway
+# home, every tool that could reach the phone refused — see the script's header)
+PERF_PAGES=all scripts/measure.sh /usr/bin/ewe-mobile $S/theme-dark        # or a Tauri build at 649c9f1
+PERF_PAGES=all scripts/measure.sh target/release/ewe-mobile-next $S/theme-dark
+```
+
+**The scenes** are `scripts/scenes.md` (generated by `scripts/mock-shots.sh --list`; the scene
+definitions, their mock changes and their checks live in `mock-shots.sh`): **143 scenes at
+1040×700** (the ten pages as they open + their states + the window's own states) **+ 35
+size variants = 178 scenes, 356 shots**. Names: `<page-id>` is the page as it opens,
+`<page-id>-<state>` a state (kebab-case), `welcome…` the Devices page with nothing paired, `boot-…`,
+`not-…`, `call…` the window's own states, `<scene>-w<width>` the same scene in a narrower window: 700
+(the icon rail, two panes) and 560 (the icon rail, one pane) for every page, 820 (the full rail, one
+pane) for the pages that lay out by width (Phone's columns, the two split pages, the apps grid), plus
+the open conversation / contact, the New message picker, the Unpair dialog and a reply at 560. Files
+`<scene>-<theme>.png` (`-dark`, `-light`). The libewe app's `--shot=<scene>` must set up the same
+state from the same data — each description in `scenes.md` says what is on screen, and
+`mock-shots.sh` says exactly which mock answers changed (`pre`/`__shot.mock`/`wrap`) and what was
+clicked or typed.
+
+**How a shot is taken** (`scripts/mock-shot.py`, Settings' and Komble's shooter): a GTK 3 window with
+one WebKitGTK 4.1 view inside a headless `cage` (pixman, 1280×720 output, its own session bus, a
+throwaway HOME and runtime dir, `env -i`: no `HYPRLAND_INSTANCE_SIGNATURE`, no `WAYLAND_DISPLAY` but
+cage's, nothing reaches the desktop); the view sits at the output's top left at the scene's size and
+the grab is cropped to it. The page is `index.html?mock=1&still&scheme=ewe-<theme>&<query>#<page>`
+(`main.js`: `?mock=1` outside Tauri installs `src/lib/devmock.js`; `still` turns CSS transitions and
+animations off — which also holds every toast, its timer is a CSS animation — and makes the mock's
+delays 0; `#<page>` opens that page). The clock is **held at 2026-12-13 10:30:00.000 Asia/Tbilisi** —
+it does not tick (a user script replaces `Date`; `TZ=Asia/Tbilisi`, `LANG=en_US.UTF-8`: times read
+"08:30 AM"): the mock dates everything from "now" and the page measures from "now" (the thread's days,
+"12 min", "3 hours ago", the media position 1:04 of 3:21 — a ticking clock made that 1:02…1:04 by the
+luck of the timing), so the app's demo clock must be the same held instant. Timers still run. The rail's foot says `ewe Mobile <package.json version>`: the browser has no Tauri, so once
+the mock is installed a stand-in `__TAURI_INTERNALS__` answers `getVersion()` (nothing else). Every
+job starts with empty localStorage (the view's storage lives as long as the session: the phone in use
+and the Screen options would leak from one scene into the next) and a URL of its own (`&shot=<n>`: two
+URLs that differ only in `#page` are one document to WebKit — no reload). A shot waits for the fonts
+(Geist, Geist Mono, Lucide), runs the scene's `pre` snippets at document start (mock answers the boot
+already needs; timers frozen from the start), then its steps 0.6 s apart (awaiting promises), checks
+its `expect` (never a click: `hasbtn`, not `btn`), waits for images, then for 2 s without a changed
+pixel (≤ 12 s). Timers that would end a state are frozen per scene (`__shot.freeze(ms)`: the 8 s
+"thread never loaded", the 30 s "not confirmed", Look again's 1.5 s).
+A failed check retries the shot once in a fresh session; the run fails if it still fails.
+
+**The data** (`src/lib/devmock.js`, "everyone in here is made up"): the phone **Pixel 9** (`mock_pixel`,
+LTE good signal, 64 %, every plugin), this computer **ewe-laptop**; `scene=two` adds a **Galaxy Tab
+S9** (91 % charging); six conversations (Nino Abashidze — the lake, a picture, a link, the gate code,
+unread; Giorgi Lomidze; MyBank; a Georgian group with მარიამ კაპანაძე; a parcel number; a code from
+2020), ten contacts (+1 202 555 01xx, example.org), six notifications (Signal ×2 with reply, Calendar,
+Mail, and silent Weather and System), Spotify playing "Suliko" (Trio Mandili) with YouTube as a second
+player, 27 apps (3 system), one received file `IMG_2041.jpg`, the debugging link connected
+(`adb-0A1B2C3D4E5F6G-AbCdEf` at 192.168.1.5); KDE Connect's pairing key `B2F0AC1E`. Per-scene
+changes are in `mock-shots.sh` (made-up words only: "Thanks, paid.", "+1 202 555 0199", "ewe-desk", …). Nothing in the mock or the
+scenes looks like the owner's (no real name, number, e-mail or the hostname).
+
+**Gotchas of the shooter** (each cost a run): a script WebKit evaluates has no base URL —
+`import('/src/…')` throws "does not resolve to a valid URL"; `__shot.st()` takes the state module the
+mock hands out (`__EWE_MOBILE_MOCK__.state`, the page's own instance) or imports by its whole URL;
+Tauri rejects a failed command with the back end's **string**, so `__shot.fail(msg)` rejects with a
+string too (the page prints `String(e)` in places); the headless cage has **no keyboard device**, so
+its window is never active and `element.focus()` fires no `focus` event — the Remote scenes dispatch
+one by hand, and no field in any shot shows a focus ring (the composer's autofocus, the search fields).
+
+**Quirks the reference shows as they are** (bugs in `feat/feature-rich`; "the design does not change"
+— the lead decides whether the port keeps them, then they go under Known differences): (1) the ⋯ menu's
+class `menu-floating` has **no CSS rule** anywhere in `src/`, so the open menu is not floating — it lies
+in the row's flow beside its trigger, its computed `top/left` unused (`devices-menu`, `apps-menu`); the
+component's comment and placement code mean a menu below the trigger, right-aligned. (2) The first
+scrcpy listing says "Reading the apps…" — "Asking scrcpy for the apps — about twelve seconds…" shows
+only when re-reading (`apps-scrcpy-loading` / `-refresh`: `app.apps.fallback` is set only after the
+first answer). (3) Ctrl+1…9 counts the *visible* rail items (a tablet without Messages shifts them).
+
+**Not shot** (and why): the drop veil "Drop to send to Pixel 9" — it shows only on Tauri's drag-drop
+event, which the browser mock has no way to raise (`api.onFileDrop` is a no-op under the mock); the
+file chooser behind Send files… (GTK/portal); the mirror's and scrcpy's own windows (`ewe-mobile-screen`
+— scrcpy's, not the page); motion: the touchpad held/dragging (pointer capture and a hold timer), a
+slider mid-drag, the media position moving, toasts' timers, spinners turning, hover and keyboard focus
+(above); a real KDE Connect / phone (never, by rule). Check those by hand against the behaviour notes.
+
+The phase-0 set (356 PNGs + `shots.log`) is in the session scratch folder
+`…/scratchpad/mobile-port/ref/` (not committed: regenerate with the command above).
+
+**measure.sh, checked once** (2026-12-13, against the installed `/usr/bin/ewe-mobile` 0.2.2-beta,
+`PERF_RUNS=1 PERF_WARMUP=0 PERF_PAGES="messages apps"`, a loaded box — a check of the script, not a
+measurement): the Phone page painted against the stand-in Pixel 9 inside the network namespace (first
+frame 1.6 s, painted 1.9 s, PSS 224 MB over ewe-mobile + WebKitWebProcess + WebKitNetworkProcess);
+both `--page` hand-overs reached the window (Messages: "turned off" — the stand-in offers no `sms`;
+Apps: the fixture's five apps). The real numbers are phase 3's, with a Tauri build at `649c9f1`.
 
 ## Measured
 
@@ -71,3 +405,10 @@ before any release whether they ship.
 
 - 2026-12-13: plan written; worktree `.wt/mobile-libewe` (`feat/mobile-libewe` from
   `feat/feature-rich` `4e3f1a4`); phases 0 and 1 started.
+- 2026-12-13: **phase 0 done** on `mobile/ref` (worktree `.wt/mobile-ref`, from `649c9f1`): the
+  contract inventory above; `scripts/mock-shot.py`, `mock-shots.sh`, `vite.mock.config.js`, `side.py`,
+  `measure.sh`, `scenes.md`; **178 scenes, 356 reference shots** (both themes) in the session scratch
+  folder; `measure.sh` checked against the installed 0.2.2-beta. Found on the way: the unstyled
+  `menu-floating` (⋯ menus lie in the row), the scrcpy first-listing wording, `--apps`/`--screen`
+  being verbs that change things, `ewe-mobile-app-<package>` still named in ewe's `hyprland.lua`
+  comment and `CLAUDE.md` though C3′ removed it.
