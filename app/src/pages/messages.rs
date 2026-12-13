@@ -389,6 +389,10 @@ pub fn update(st: &mut State, cx: &mut Cx, msg: Msg) -> Task<Message> {
         }
         Msg::Send => submit(st, cx),
         Msg::Find => {
+            // New message is over the page: its field has the keys
+            if st.picking.is_some() {
+                return Task::none();
+            }
             if st.one.get() && is_open(cx) {
                 cx.store.talk.thread = None;
                 cx.store.talk.compose = None;

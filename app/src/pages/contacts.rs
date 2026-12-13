@@ -199,8 +199,12 @@ pub fn update(st: &mut State, _cx: &mut Cx, msg: Msg) -> Task<Message> {
     match msg {
         Msg::Query(Private(q)) => {
             st.query = q;
+            // another list: from its top (what is built follows the offset)
             st.offset = 0.0;
-            Task::none()
+            ewe::iced::widget::operation::snap_to(
+                list_id(),
+                ewe::iced::widget::operation::RelativeOffset { x: 0.0, y: 0.0 },
+            )
         }
         Msg::Select(uid) => {
             st.selected = uid;
@@ -314,8 +318,6 @@ fn person_row<'a>(cx: &'a Cx, c: &'a Contact, selected: bool) -> Element<'a, Mes
 
 /// `.split__list`: the head, the search, the book, how many.
 fn list<'a>(st: &'a State, cx: &'a Cx) -> Element<'a, Message> {
-    let tk = ewe::theme::tokens();
-    let s = &tk.size;
     let usable = cx.store.usable();
     let t = &cx.store.talk;
     let head = pane::listhead(
@@ -363,7 +365,6 @@ fn list<'a>(st: &'a State, cx: &'a Cx) -> Element<'a, Message> {
             if n == 1 { "contact" } else { "contacts" }
         )));
     }
-    let _ = s;
     col.into()
 }
 
