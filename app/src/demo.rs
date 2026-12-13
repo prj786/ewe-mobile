@@ -936,7 +936,7 @@ pub fn scene(app: &mut Mobile) -> Task<Message> {
     let moments = app
         .demo_moments
         .take()
-        .map(|list| Task::batch(list.into_iter().map(|v| Task::done(Message::Kdc(v)))))
+        .map(|list| Task::batch(list.into_iter().map(|v| Task::done(Message::kdc(v)))))
         .unwrap_or_else(Task::none);
     // the moments first (a call banner the scene's steps may stand under)
     moments.chain(steps)
@@ -944,7 +944,7 @@ pub fn scene(app: &mut Mobile) -> Task<Message> {
 
 fn scene_steps(app: &mut Mobile, scene: &str) -> Task<Message> {
     let b = base(scene);
-    let ev = |v: Value| Task::done(Message::Kdc(v));
+    let ev = |v: Value| Task::done(Message::kdc(v));
 
     let phone = |m: crate::pages::phone::Msg| Task::done(Message::Page(PageMsg::Phone(m)));
     match b {

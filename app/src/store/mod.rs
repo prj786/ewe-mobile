@@ -104,7 +104,7 @@ pub struct SelfInfo {
 }
 
 /// `app.call`: a call the phone reported.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Clone, PartialEq, Eq, Default)]
 pub struct Call {
     /// `ringing` | `talking`
     pub event: String,
@@ -112,6 +112,16 @@ pub struct Call {
     pub name: String,
     /// which call this is (the banner's timer ends only its own)
     pub seq: u64,
+}
+
+/// Privacy: what the phone holds (words, names, numbers) never reaches a log or a `{:?}` — only what identifies the item.
+impl std::fmt::Debug for Call {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Call")
+            .field("event", &self.event)
+            .field("seq", &self.seq)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The whole reading (`app`).

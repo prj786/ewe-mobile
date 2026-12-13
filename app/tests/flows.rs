@@ -149,7 +149,7 @@ fn pairing_from_the_welcome() {
     assert!(ewe::test::app(&a, &core).has_text("B2F0AC1E"));
     // the phone accepts: the first phone linked leads to Phone
     tap.demo.pair_done("mock_pixel");
-    run.send(&mut a, &core, Message::Kdc(json!({ "kind": "devices" })));
+    run.send(&mut a, &core, Message::kdc(json!({ "kind": "devices" })));
     run.settle(&mut a, &core, SOON);
     assert!(a.cx.store.paired());
     assert_eq!(a.cx.store.route, Route::Phone);
@@ -385,7 +385,7 @@ fn the_daemons_events() {
     let mut run = Runner::new();
     let mut a = started(&tap, &core, &mut run);
     tap.take();
-    let ev = |v| Message::Kdc(v);
+    let ev = |v| Message::kdc(v);
     run.send(
         &mut a,
         &core,
@@ -541,4 +541,30 @@ fn files_dropped_on_the_window_are_offered_then_sent() {
     run.settle(&mut a, &core, SOON);
     assert!(tap.names().is_empty());
     assert!(tap.offered.lock().unwrap().is_empty());
+}
+
+#[test]
+fn what_the_phone_holds_never_reaches_a_log() {
+    // `{:?}` of every message that carries a phone's words: ids only
+    let tap = Tap::new(Demo::for_scene("phone", true));
+    let core = core();
+    let mut run = Runner::new();
+    let a = started(&tap, &core, &mut run);
+    let logged = format!("{:?}", run.log);
+    for secret in [
+        "gate code",
+        "Nino Abashidze",
+        "+1 202 555",
+        "schedule for next week",
+        "Suliko",
+        "Elene",
+    ] {
+        assert!(!logged.contains(secret), "{secret} in the log");
+    }
+    let n = &a.cx.store.notes.list[0];
+    assert!(!format!("{n:?}").contains(&n.text));
+    let ev = Message::kdc(
+        json!({ "kind": "message", "device": "mock_pixel", "msg": { "body": "secret words" } }),
+    );
+    assert!(!format!("{ev:?}").contains("secret words"));
 }

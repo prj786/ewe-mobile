@@ -16,7 +16,7 @@ use crate::pic::{Pic, decode};
 const SOON: Duration = Duration::from_millis(150); // ewe-lint: allow — state.svelte.js' 150 ms
 
 /// One notification as `kdc::notifications_of` reads it.
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Clone, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Note {
     pub id: String,
@@ -35,6 +35,15 @@ pub struct Note {
     /// `icon`, decoded (in the job that read it)
     #[serde(skip)]
     pub pic: Option<Pic>,
+}
+
+/// Privacy: what the phone holds (words, names, numbers) never reaches a log or a `{:?}` — only what identifies the item.
+impl std::fmt::Debug for Note {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Note")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
 }
 
 /// `app.notifications`, `app.notificationsReady`.

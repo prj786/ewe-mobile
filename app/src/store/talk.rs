@@ -37,7 +37,7 @@ pub struct Attachment {
 }
 
 /// One message as `kdc::message_json` reads it.
-#[derive(Debug, Clone, Deserialize, Default, PartialEq)]
+#[derive(Clone, Deserialize, Default, PartialEq)]
 #[serde(default)]
 pub struct Sms {
     pub event: i64,
@@ -55,6 +55,17 @@ pub struct Sms {
     pub attachments: Vec<Attachment>,
 }
 
+/// Privacy: what the phone holds (words, names, numbers) never reaches a log or a `{:?}` — only what identifies the item.
+impl std::fmt::Debug for Sms {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Sms")
+            .field("thread", &self.thread)
+            .field("uid", &self.uid)
+            .field("date", &self.date)
+            .finish_non_exhaustive()
+    }
+}
+
 /// A phone number of a contact.
 #[derive(Debug, Clone, Deserialize, Default, PartialEq)]
 #[serde(default)]
@@ -64,7 +75,7 @@ pub struct Number {
 }
 
 /// One contact as `contacts::load` reads it.
-#[derive(Debug, Clone, Deserialize, Default, PartialEq)]
+#[derive(Clone, Deserialize, Default, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Contact {
     pub uid: String,
@@ -76,8 +87,17 @@ pub struct Contact {
     pub has_photo: bool,
 }
 
+/// Privacy: what the phone holds (words, names, numbers) never reaches a log or a `{:?}` — only what identifies the item.
+impl std::fmt::Debug for Contact {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Contact")
+            .field("uid", &self.uid)
+            .finish_non_exhaustive()
+    }
+}
+
 /// A message sent from here, not yet confirmed by the phone (the talk slice).
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 pub struct Pending {
     pub id: u64,
     pub thread: Option<i64>,
@@ -89,6 +109,16 @@ pub struct Pending {
     /// sending | unconfirmed | failed
     pub state: String,
     pub error: String,
+}
+
+/// Privacy: what the phone holds (words, names, numbers) never reaches a log or a `{:?}` — only what identifies the item.
+impl std::fmt::Debug for Pending {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Pending")
+            .field("id", &self.id)
+            .field("state", &self.state)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The talk part of the reading.

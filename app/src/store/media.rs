@@ -18,7 +18,7 @@ use crate::pic::{Pic, decode_square};
 const SOON: Duration = Duration::from_millis(120); // ewe-lint: allow — state.svelte.js' 120 ms
 
 /// The phone's player, as `kdc::media_of` reads it.
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Clone, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Playing {
     pub player: String,
@@ -41,6 +41,17 @@ pub struct Playing {
     /// `art`, decoded for the Media page's big cover
     #[serde(skip)]
     pub art_large: Option<Pic>,
+}
+
+/// Privacy: what the phone holds (words, names, numbers) never reaches a log or a `{:?}` — only what identifies the item.
+impl std::fmt::Debug for Playing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Playing")
+            .field("playing", &self.playing)
+            .field("length", &self.length)
+            .field("position", &self.position)
+            .finish_non_exhaustive()
+    }
 }
 
 /// `app.media`, `app.mediaAt`.

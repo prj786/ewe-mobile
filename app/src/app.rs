@@ -52,7 +52,7 @@ pub enum Message {
     Page(PageMsg),
     Store(StoreMsg),
     /// One `kdc` event from the daemon.
-    Kdc(Value),
+    Kdc(Event),
     Toast(ToastEvent),
     /// A second launch handed its arguments over.
     Activated(Box<Launch>),
@@ -70,6 +70,27 @@ pub enum Message {
     /// A frame was drawn (the start-up mark).
     Painted,
     Nothing,
+}
+
+/// A daemon event (`{ kind, device, … }`). Its `{:?}` names the kind and
+/// the device only: a message's words never reach a log.
+#[derive(Clone)]
+pub struct Event(pub Value);
+
+impl std::fmt::Debug for Event {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Event")
+            .field("kind", &self.0["kind"])
+            .field("device", &self.0["device"])
+            .finish_non_exhaustive()
+    }
+}
+
+impl Message {
+    /// A daemon event as a message.
+    pub fn kdc(v: Value) -> Message {
+        Message::Kdc(Event(v))
+    }
 }
 
 /// The daemon's events, as a subscription: the receiver the back end's
@@ -118,7 +139,7 @@ impl Feed {
         ewe::iced::futures::stream::unfold(rx, |rx| async move {
             let mut rx = rx?;
             let ev = rx.recv().await?;
-            Some((Message::Kdc(ev), Some(rx)))
+            Some((Message::kdc(ev), Some(rx)))
         })
     }
 }
@@ -307,7 +328,7 @@ impl App for Mobile {
             }
             Message::Page(m) => self.pages.update(m, &mut self.cx),
             Message::Store(m) => store::update(&mut self.cx, m),
-            Message::Kdc(ev) => store::events::on_event(&mut self.cx, &ev),
+            Message::Kdc(ev) => store::events::on_event(&mut self.cx, &ev.0),
             Message::Toast(e) => match self.cx.toasts.update(e) {
                 Some(m) => Task::done(m),
                 None => Task::none(),

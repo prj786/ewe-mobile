@@ -55,12 +55,23 @@ fn the_verbs_answer_no_device_without_a_bus() {
     for args in [
         &["--send-text", "hi"][..],
         &["--send-text", "--version"],
+        &["--send-text", "hi", "--device", "abc"],
         &["--send", "/etc/hostname"],
+        &["--send", "/etc/hostname", "https://example.org", "--device", "abc"],
+        &["--send=https://example.org/x"],
         &["--watch-here"],
+        &["--watch-here", "--device", "abc"],
+        &["--watch-on-phone"],
         &["--watch-on-phone", "--device", "abc"],
         &["--apps"],
+        &["--apps", "--device", "abc"],
         &["--open-app", "com.whatsapp"],
+        &["--open-app", "com.whatsapp", "--device", "abc", "--here"],
+        &["--open-app=com.whatsapp", "--phone"],
         &["--screen"],
+        &["--screen", "--device", "abc"],
+        // a page with a verb: the verb, as in 0.2.x — still no window
+        &["--page", "phone", "--screen"],
     ] {
         let (v, lines, code) = run(args);
         assert_eq!((lines, code), (1, 0), "{args:?}");

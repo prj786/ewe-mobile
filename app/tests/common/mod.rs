@@ -182,7 +182,7 @@ impl Runner {
             None => Vec::new(),
         };
         for ev in evs {
-            self.send(a, core, Message::Kdc(ev));
+            self.send(a, core, Message::kdc(ev));
         }
     }
 
