@@ -25,7 +25,7 @@ use ewe::iced::widget::{button as iced_button, column, container, row, space, st
 use ewe::iced::{Event, Pixels, Point, Rectangle, Size, border, font::Weight};
 use ewe::prelude::*;
 use ewe::theme::{Button as BtnClass, Container as ContainerClass, Text as TextClass, bg, outline};
-use ewe::widget::{button, drop_target, inline_alert, text_field};
+use ewe::widget::{SpinnerTone, button, drop_target, inline_alert, spinner, text_field};
 use serde_json::Value;
 
 use crate::app::Message;
@@ -215,11 +215,13 @@ pub fn view<'a>(st: &'a State, cx: &'a Cx) -> Element<'a, Message> {
                     (on && !cx.store.files.closing).then(|| store(files::Msg::Close)),
                 ));
         }
-        r = r.trail(
+        r = r.trail(if st.busy {
+            busy("Open")
+        } else {
             button("Open")
-                .loading(st.busy)
-                .on_press_maybe((on && !st.busy && st.sshfs).then(|| store(files::Msg::Open))),
-        );
+                .on_press_maybe((on && st.sshfs).then(|| store(files::Msg::Open)))
+                .into()
+        });
         let mut g = group("The phone’s storage")
             .first(take_first())
             .rows(vec![r.view()]);
@@ -275,6 +277,30 @@ fn received_row<'a>(cx: &'a Cx, f: &'a Received) -> Element<'a, Message> {
         )
         .trail(button("Open").size(ControlSize::Sm).on_press(open(false)))
         .view()
+}
+
+/// A secondary button that is off while its action runs, a small spinner
+/// before its words (`disabled` + `.ewe-spinner--sm.ewe-spinner--neutral`:
+/// Open while the storage mounts, Watch here while it moves) — libewe's
+/// `loading` keeps the button's look at rest, 0.2.x showed it off.
+pub(crate) fn busy<'a>(words: &'a str) -> Element<'a, Message> {
+    let b = ControlSize::Md.button();
+    let content = row![
+        spinner().size(IconSize::Sm).tone(SpinnerTone::Neutral),
+        text(words)
+            .size(b.font_size)
+            .line_height(Pixels(b.line_height))
+            .font(ewe::font::sans(Weight::Medium))
+            .wrapping(ewe::iced::widget::text::Wrapping::None),
+    ]
+    .spacing(b.gap)
+    .align_y(Alignment::Center);
+    // no on_press: the button's own disabled look
+    iced_button(container(content).center_y(Length::Fill))
+        .padding(Padding::from([0.0, b.padding_x]))
+        .height(b.height)
+        .class(BtnClass::Secondary)
+        .into()
 }
 
 /// `.ewe-drop.dropzone`: a button that is the drop zone — the picker on a
@@ -439,6 +465,18 @@ pub fn scene(st: &mut State, cx: &mut Cx, scene: &str) -> Task<Message> {
         }
         "files-sent" => Task::done(store(files::Msg::Pick)),
         "files-connecting" | "files-open-error" => Task::done(store(files::Msg::Open)),
+        // not a reference scene (the mock could raise no drag): the veil as a
+        // drag over the pane's middle draws it, for a look at it
+        "files-veil" => ewe::iced::window::latest().map(|id| {
+            if let Some(id) = id {
+                ewe::transfer::simulate_hover(
+                    id,
+                    ewe::iced::Point::new(300.0, 350.0), // ewe-lint: allow — a point in the pane at every width
+                    vec![ewe::transfer::URI_LIST.into()],
+                );
+            }
+            Message::Nothing
+        }),
         _ => Task::none(),
     }
 }

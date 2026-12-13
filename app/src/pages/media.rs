@@ -17,7 +17,7 @@ use ewe::widget::{Segment, button, icon_button, segmented, slider, tooltip};
 use serde_json::{Value, json};
 
 use crate::app::Message;
-use crate::cx::{Cx, after};
+use crate::cx::Cx;
 use crate::demo::Demo;
 use crate::format::{duration, now_ms};
 use crate::pages::{Layers, PageMsg};
@@ -28,8 +28,6 @@ use crate::store::media::{self, Playing, Set, watch};
 const TICK: Duration = Duration::from_millis(500); // ewe-lint: allow — Media.svelte's 500 ms
 /// How long the volume slider holds a value the phone never reports back.
 const HOLD: Duration = Duration::from_secs(6); // ewe-lint: allow — SliderRow's 6 s
-/// The harness' pause between a scene's clicks.
-const STEP: Duration = Duration::from_millis(600); // ewe-lint: allow — mock-shot.py's 0.6 s
 
 /// The volume slider between the drag and the phone's report (Settings'
 /// `SliderHold`): the value under the pointer while dragging, then the value
@@ -402,17 +400,17 @@ fn player<'a>(st: &'a State, cx: &'a Cx, p: &'a Playing, on: bool) -> Element<'a
     let youtube = watch::is_youtube(&p.player);
     let ready = media::adb_ready(cx).unwrap_or(false);
     if on && watch::can_watch_here(Some(p), ready) {
-        let b = if cx.store.media.watching.is_some() {
-            button(if youtube {
+        let b: Element<'a, Message> = if cx.store.media.watching.is_some() {
+            super::files::busy(if youtube {
                 "Finding the video…"
             } else {
                 "Opening the screen…"
             })
-            .loading(true)
         } else {
             button("Watch here")
                 .icon("monitor-play")
                 .on_press(m(Msg::Watch))
+                .into()
         };
         col = col.push(tooltip(b, watch::hint(&p.player, phone)));
     }
@@ -464,9 +462,10 @@ pub fn subscription(_st: &State, cx: &Cx) -> Subscription<Message> {
 pub fn scene(st: &mut State, cx: &mut Cx, scene: &str) -> Task<Message> {
     match scene {
         "media-youtube" => update(st, cx, Msg::Player("YouTube".into())),
+        // the second click once the first is answered (not 0.6 s on: a
+        // loaded box shoots before a second timer)
         "media-watch-finding" | "media-watch-web" => {
-            let t = update(st, cx, Msg::Player("YouTube".into()));
-            Task::batch([t, after(STEP, m(Msg::Watch))])
+            update(st, cx, Msg::Player("YouTube".into())).chain(Task::done(m(Msg::Watch)))
         }
         "media-watch-opening" | "media-watch-screen" => update(st, cx, Msg::Watch),
         _ => Task::none(),
