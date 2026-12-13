@@ -1,12 +1,14 @@
 //! The phone's storage, files received, sharing (state.svelte.js' "the
 //! phone's storage" and "sharing").
 //!
-//! Phase 1 holds what the Phone page's tiles need: `loadStorage`,
-//! `openStorage` (busy-guarded), `chooseAndSendFiles`, and the `received`
-//! and `storage` events. **The files + media slice** adds `closeStorage`,
-//! `sendFiles` (a drop: `cx.api.offer(paths)` first, as the Tauri build's
-//! DragDrop handler did), `sendText`, `dial`, `copyText` here, and the Files
-//! page and the window's drop veil.
+//! `loadStorage` (numbered: an answer older than an open, a close or a
+//! `storage` event is dropped), `openStorage` (busy-guarded: a mount can take
+//! 45 s), `closeStorage`, `chooseAndSendFiles` (ewe's file picker in the back
+//! end, one at a time), `sendFiles` (files dropped on the window:
+//! `cx.api.offer(paths)` first, as the Tauri build's DragDrop handler did),
+//! `sendText`'s words ([`text_sent`]: the Files page holds the line and its
+//! busy flag), `dial`, and the `received` and `storage` events.
+//! (`copyText` is the talk slice's: `docs/MOBILE-LIBEWE.md`, "Phase 2".)
 
 use ewe::prelude::*;
 use serde_json::Value;
@@ -56,14 +58,20 @@ pub struct Files {
     /// newest first, at most 50 (not dropped with the device)
     pub received: Vec<Received>,
     pub sending: bool,
+    /// `loadStorage`'s number: an open, a close or a `storage` event moves it
+    /// on, so a look asked before them never lands after them.
+    pub storage_seq: u64,
+    /// Disconnect is under way.
+    pub closing: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub enum Msg {
     /// `loadStorage()`.
     Load,
     Loaded {
         device: String,
+        seq: u64,
         r: Result<Value, String>,
     },
     /// `openStorage()`.
@@ -71,6 +79,12 @@ pub enum Msg {
     Opened {
         device: String,
         r: Result<String, String>,
+    },
+    /// `closeStorage()`.
+    Close,
+    Closed {
+        device: String,
+        r: Result<(), String>,
     },
     /// `chooseAndSendFiles()`: ewe's file picker, then send.
     Pick,
@@ -80,6 +94,49 @@ pub enum Msg {
     /// sends only what was offered.
     Dropped(Vec<std::path::PathBuf>),
     Sent(Result<usize, String>),
+    /// `dial(number)`: the number ready in the phone's dialler.
+    Dial(String),
+    Dialled {
+        number: String,
+        r: Result<(), String>,
+    },
+}
+
+/// Privacy: a number dialled, the files dropped and the paths received never
+/// reach a log — the variant and what identifies the answer only.
+impl std::fmt::Debug for Msg {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Msg::Load => f.write_str("Load"),
+            Msg::Loaded { device, seq, r } => f
+                .debug_struct("Loaded")
+                .field("device", device)
+                .field("seq", seq)
+                .field("ok", &r.is_ok())
+                .finish(),
+            Msg::Open => f.write_str("Open"),
+            Msg::Opened { device, r } => f
+                .debug_struct("Opened")
+                .field("device", device)
+                .field("ok", &r.is_ok())
+                .finish(),
+            Msg::Close => f.write_str("Close"),
+            Msg::Closed { device, r } => f
+                .debug_struct("Closed")
+                .field("device", device)
+                .field("ok", &r.is_ok())
+                .finish(),
+            Msg::Pick => f.write_str("Pick"),
+            Msg::Picked(r) => f.debug_tuple("Picked").field(&r.is_ok()).finish(),
+            Msg::Dropped(p) => f.debug_tuple("Dropped").field(&p.len()).finish(),
+            Msg::Sent(r) => f.debug_tuple("Sent").field(&r.is_ok()).finish(),
+            Msg::Dial(_) => f.write_str("Dial"),
+            Msg::Dialled { r, .. } => f
+                .debug_struct("Dialled")
+                .field("ok", &r.is_ok())
+                .finish_non_exhaustive(),
+        }
+    }
 }
 
 fn m(msg: Msg) -> Message {
@@ -89,11 +146,14 @@ fn m(msg: Msg) -> Message {
 /// `loadStorage()`.
 pub fn load(cx: &mut Cx) -> Task<Message> {
     let device = cx.device_id();
+    cx.store.files.storage_seq += 1;
+    let seq = cx.store.files.storage_seq;
     let api = cx.api.clone();
     let d = device.clone();
     Task::perform(async move { api.storage_state(&d).await }, move |r| {
         m(Msg::Loaded {
             device: device.clone(),
+            seq,
             r,
         })
     })
@@ -108,12 +168,42 @@ pub fn sending_word(n: usize) -> String {
     }
 }
 
+/// `sendText(text)`'s answer as a toast: whether it went (the Files page
+/// clears its line then).
+pub fn text_sent(cx: &mut Cx, r: &Result<String, String>) -> bool {
+    match r {
+        Ok(kind) => {
+            cx.toast(
+                if kind == "link" {
+                    "Link opened on the phone"
+                } else {
+                    "Text sent to the phone’s clipboard"
+                },
+                Said::Success,
+            );
+            true
+        }
+        Err(e) => {
+            cx.fail(e, "Couldn’t send that.");
+            false
+        }
+    }
+}
+
+/// The storage changed by an action or an event: older looks are stale.
+fn settled(cx: &mut Cx) {
+    cx.store.files.storage_seq += 1;
+}
+
 pub fn update(cx: &mut Cx, msg: Msg) -> Task<Message> {
     match msg {
         Msg::Load => load(cx),
-        Msg::Loaded { device, r } => {
+        Msg::Loaded { device, seq, r } => {
             // a failed look: the page keeps what it had
-            if let (true, Ok(s)) = (device == cx.store.device_id, r) {
+            if let (true, Ok(s)) = (
+                device == cx.store.device_id && seq == cx.store.files.storage_seq,
+                r,
+            ) {
                 let st = &mut cx.store.files.storage;
                 st.mounted = s["mounted"].as_bool().unwrap_or(false);
                 st.sshfs = s["sshfs"].as_bool().unwrap_or(false);
@@ -136,16 +226,50 @@ pub fn update(cx: &mut Cx, msg: Msg) -> Task<Message> {
             })
         }
         Msg::Opened { device, r } => {
-            if device == cx.store.device_id {
+            let mine = device == cx.store.device_id;
+            if mine {
                 cx.store.files.storage.busy = false;
             }
             match r {
                 Ok(_) => {
-                    if device == cx.store.device_id {
+                    if mine {
                         cx.store.files.storage.mounted = true;
+                        settled(cx);
                     }
                 }
                 Err(e) => cx.fail(&e, "Couldn’t open the phone’s storage."),
+            }
+            Task::none()
+        }
+        Msg::Close => {
+            if cx.store.files.closing {
+                return Task::none();
+            }
+            cx.store.files.closing = true;
+            let api = cx.api.clone();
+            let device = cx.device_id();
+            let d = device.clone();
+            Task::perform(async move { api.storage_close(&d).await }, move |r| {
+                m(Msg::Closed {
+                    device: device.clone(),
+                    r,
+                })
+            })
+        }
+        Msg::Closed { device, r } => {
+            let mine = device == cx.store.device_id;
+            if mine {
+                cx.store.files.closing = false;
+            }
+            match r {
+                Ok(()) => {
+                    if mine {
+                        cx.store.files.storage.mounted = false;
+                        settled(cx);
+                    }
+                    cx.toast("The phone’s storage is disconnected", Said::Info);
+                }
+                Err(e) => cx.fail(&e, "Couldn’t disconnect the phone’s storage."),
             }
             Task::none()
         }
@@ -191,6 +315,35 @@ pub fn update(cx: &mut Cx, msg: Msg) -> Task<Message> {
             cx.fail(&e, "Couldn’t send those files.");
             Task::none()
         }
+        Msg::Dial(number) => {
+            let api = cx.api.clone();
+            let device = cx.device_id();
+            Task::perform(
+                {
+                    let number = number.clone();
+                    async move { api.dial(&device, &number).await }
+                },
+                move |r| {
+                    m(Msg::Dialled {
+                        number: number.clone(),
+                        r,
+                    })
+                },
+            )
+        }
+        Msg::Dialled { number, r } => {
+            match r {
+                Ok(()) => {
+                    let who = cx.store.name_of(&number);
+                    cx.toast(
+                        format!("**{who}** is ready in the phone’s dialler"),
+                        Said::Success,
+                    );
+                }
+                Err(e) => cx.fail(&e, "Couldn’t open the phone’s dialler."),
+            }
+            Task::none()
+        }
     }
 }
 
@@ -215,4 +368,5 @@ pub fn on_received(cx: &mut Cx, path: &str, device: &str) {
 /// `storage` event.
 pub fn on_storage(cx: &mut Cx, mounted: bool) {
     cx.store.files.storage.mounted = mounted;
+    settled(cx);
 }
