@@ -777,14 +777,9 @@ mod tests {
         let mut w = Wheel::default();
         assert!(w.add(0.0, STEP_PX / 2.0, true, t).is_empty());
         assert_eq!(w.add(0.0, STEP_PX / 2.0, true, t), vec![(0.0, PAGE)]);
-        assert!(
-            PAGE >= 500.0,
-            "one message is enough for the phone to turn the page"
-        );
-        assert!(
-            NOTCH_PX >= STEP_PX,
-            "one notch of a wheel (111px in WebKitGTK) is one page"
-        );
+        // one message is enough for the phone to turn the page; one notch of
+        // a wheel (111px in WebKitGTK) is one page
+        const { assert!(PAGE >= 500.0 && NOTCH_PX >= STEP_PX) };
         // the other way starts from nothing
         t += GAP_MS;
         assert_eq!(w.add(0.0, -STEP_PX, true, t), vec![(0.0, -PAGE)]);
