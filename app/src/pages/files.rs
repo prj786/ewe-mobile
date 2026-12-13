@@ -49,3 +49,9 @@ pub fn demo(_d: &Demo, _cmd: &str, _args: &Value) -> Option<Result<Value, String
 }
 
 pub fn demo_scene(_d: &mut Demo, _scene: &str) {}
+
+/// App.svelte's drop veil ("Drop to send to {phone}") over the pane while
+/// files are dragged over the window — the files + media slice's; none yet.
+pub fn veil<'a>(_cx: &'a Cx) -> Option<Element<'a, Message>> {
+    None
+}

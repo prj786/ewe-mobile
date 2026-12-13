@@ -133,13 +133,15 @@ pub fn pairkey() -> Container<'static> {
     })
 }
 
-/// `.welcome__steps .ewe-step__dot`: the accent wash, round.
+/// `.ewe-step.is-current .ewe-step__dot`: the solid accent, round (the
+/// welcome's own `accent-subtle` rule sits in a lower cascade layer and
+/// never applies — the reference shows the solid dots).
 pub fn step_dot() -> Container<'static> {
     Container::custom(|t: &Theme| {
         let tk = t.tokens();
         container::Style {
-            background: Some(bg(tk.color.accent_subtle)),
-            text_color: Some(color(tk.color.accent_text)),
+            background: Some(bg(tk.color.accent)),
+            text_color: Some(color(tk.color.on_accent)),
             border: rounded(tk.shape.full),
             ..Default::default()
         }

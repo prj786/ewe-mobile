@@ -880,10 +880,6 @@ impl Fake for Demo {
         if let Ok(mut e) = self.emit.lock() {
             *e = Some(emit);
         }
-        // `still`: the scripted moments at once
-        for ev in &self.moments {
-            self.emit(ev.clone());
-        }
     }
 }
 
@@ -936,8 +932,20 @@ pub fn scene(app: &mut Mobile) -> Task<Message> {
     let Some(scene) = app.launch.shot.clone() else {
         return Task::none();
     };
-    let b = base(&scene);
+    let steps = scene_steps(app, &scene);
+    let moments = app
+        .demo_moments
+        .take()
+        .map(|list| Task::batch(list.into_iter().map(|v| Task::done(Message::Kdc(v)))))
+        .unwrap_or_else(Task::none);
+    // the moments first (a call banner the scene's steps may stand under)
+    moments.chain(steps)
+}
+
+fn scene_steps(app: &mut Mobile, scene: &str) -> Task<Message> {
+    let b = base(scene);
     let ev = |v: Value| Task::done(Message::Kdc(v));
+
     let phone = |m: crate::pages::phone::Msg| Task::done(Message::Page(PageMsg::Phone(m)));
     match b {
         "call-talking" => ev(

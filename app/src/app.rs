@@ -131,6 +131,9 @@ pub struct Mobile {
     /// The page whose state is the one on screen (a page shown again starts over).
     pub showing: Route,
     pub feed: Option<Feed>,
+    /// `--shot`: the demo's scripted events (`call=1`, a file the phone
+    /// sent), sent once the scene's page has read the phone.
+    pub demo_moments: Option<Vec<Value>>,
     paint_pending: bool,
 }
 
@@ -148,6 +151,7 @@ impl Mobile {
             launch,
             showing,
             feed: None,
+            demo_moments: None,
             paint_pending: true,
         }
     }
@@ -252,13 +256,13 @@ impl App for Mobile {
     fn init(core: &Core) -> (Self, Task<Message>) {
         trace::mark("window");
         let launch = Launch::parse(&core.args);
+        let mut moments = None;
         let (api, demo) = match &launch.shot {
             Some(scene) => {
                 let dark = ewe::theme::tokens().mode == ewe::theme::Mode::Dark;
-                (
-                    Api::fake(Arc::new(crate::demo::Demo::for_scene(scene, dark))),
-                    true,
-                )
+                let demo = crate::demo::Demo::for_scene(scene, dark);
+                moments = Some(demo.moments.clone());
+                (Api::fake(Arc::new(demo)), true)
             }
             None => {
                 // "Send files…" asks ewe's file picker through the portal
@@ -276,6 +280,7 @@ impl App for Mobile {
             }
         };
         let mut app = Mobile::new(api, demo, launch);
+        app.demo_moments = moments;
         let mut tasks = vec![app.start()];
         if let Some(scene) = app.launch.shot.clone() {
             tasks.push(crate::demo::scene_start(&mut app, &scene));
@@ -366,6 +371,11 @@ impl App for Mobile {
             Content::Page(r) => self.pages.view(r, &self.cx),
             other => state_view(&self.cx, other),
         });
+        // `.dropveil` over the pane while files are dragged over the window
+        let pane: Element<'a, Message> = match crate::pages::files::veil(&self.cx) {
+            Some(v) => stack![pane, v].into(),
+            None => pane.into(),
+        };
         // the pane's 1px edge takes room in CSS (border-box) and none in
         // iced: the banners and the page start inside it
         let pane = container(pane).padding(ewe::theme::tokens().shape.border_1);

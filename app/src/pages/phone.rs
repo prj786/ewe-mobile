@@ -224,7 +224,8 @@ pub fn view<'a>(_st: &'a State, cx: &'a Cx) -> Element<'a, Message> {
                 .map(|(id, glyph, title, desc)| tile(id, glyph, title, desc, on, busy))
                 .collect()
         });
-        blocks.push(group("Do").first(true).block(tiles).view());
+        // `.group { margin-top }` after the hero (only a header bar takes it away)
+        blocks.push(group("Do").block(tiles).view());
     }
 
     if clip_shown(cx) {
@@ -360,6 +361,7 @@ fn tile<'a>(
     } else {
         TextClass::Primary
     };
+    // `.tile__title`, `.tile__desc`: they wrap (a narrow tile is taller)
     let content = row![
         container(icon(glyph).class(if disabled {
             TextClass::Disabled
@@ -369,12 +371,10 @@ fn tile<'a>(
         .center(s.control_lg)
         .class(style::card_icon()),
         column![
-            ewe::widget::ellipsis(title)
-                .style(Type::BodyStrong)
+            ewe::typography::styled(Type::BodyStrong, title)
                 .class(ink)
                 .width(Length::Fill),
-            ewe::widget::ellipsis(words)
-                .style(Type::Caption)
+            ewe::typography::styled(Type::Caption, words)
                 .class(if disabled {
                     TextClass::Disabled
                 } else {
@@ -386,6 +386,9 @@ fn tile<'a>(
     ]
     .spacing(s.space_s)
     .align_y(Alignment::Center);
+    // stretched to its grid row (grid::fill), the card keeps its content in
+    // the middle (`.tile { align-items: center }`)
+    let content = container(content).align_y(Alignment::Center);
     let msg = (!disabled).then_some(m(Msg::Act(id)));
     let b = iced_button(content)
         .padding(s.space_s + s.space_xs + t.shape.border_1)

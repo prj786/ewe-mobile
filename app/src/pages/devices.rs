@@ -472,7 +472,9 @@ pub fn view<'a>(st: &'a State, cx: &'a Cx) -> Element<'a, Message> {
             None,
         )
     });
-    let mut first = true;
+    // `.page > .ewe-headerbar + .group` has no margin over it; after the
+    // welcome (not a header bar) the first group keeps its 8px
+    let mut first = !welcome;
     let mut take_first = || std::mem::replace(&mut first, false);
 
     if !mine.is_empty() {
@@ -632,7 +634,7 @@ fn welcome_head<'a>(cx: &'a Cx) -> Element<'a, Message> {
                 .size(s.font_xs)
                 .line_height(ewe::iced::Pixels(s.line_xs))
                 .font(ewe::font::mono(ewe::iced::font::Weight::Medium))
-                .class(TextClass::Accent),
+                .class(TextClass::OnAccent),
         )
         .center(s.control_sm)
         .class(style::step_dot());
@@ -650,7 +652,9 @@ fn welcome_head<'a>(cx: &'a Cx) -> Element<'a, Message> {
     }
     container(
         column![
-            mark(s.icon_3xl, false, TextClass::Primary),
+            // ewe-mark.svg in text-primary: the bold cut is what reads like
+            // it at 48px (the regular one's strokes fade)
+            mark(s.icon_3xl, true, TextClass::Primary),
             container(styled(Type::H1, "Link your phone").class(TextClass::Primary)).padding(
                 Padding {
                     top: s.space_s,

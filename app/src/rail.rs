@@ -148,16 +148,19 @@ fn plate<'a>(cx: &'a Cx, compact: bool) -> Element<'a, Message> {
     }))
     .center(s.control_lg)
     .class(style::plate_glyph());
-    // `.plate__glyph .ewe-avatar__status`: 8px, 2px out of the corner
+    // `.plate__glyph .ewe-avatar__status`: an 8px dot 2px out of the
+    // corner, its 2px `surface-base` ring OUTSIDE it (a box-shadow) — iced
+    // draws a border inside, so the box is the ring's size
+    let ring = t.shape.border_2;
     let dot = container(space())
-        .width(s.space_s)
-        .height(s.space_s)
+        .width(s.space_s + 2.0 * ring)
+        .height(s.space_s + 2.0 * ring)
         .class(style::status_dot(online));
     let glyph = anchored(
         glyph,
         dot,
         Corner::BottomRight,
-        Vector::new(s.space_xxs, s.space_xxs),
+        Vector::new(s.space_xxs + ring, s.space_xxs + ring),
     );
     let mut line = row![glyph].spacing(s.space_s).align_y(Alignment::Center);
     if !compact {
