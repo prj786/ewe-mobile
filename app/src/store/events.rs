@@ -75,8 +75,7 @@ pub fn on_event(cx: &mut Cx, ev: &Value) -> Task<Message> {
             talk::on_thread_loaded(cx, ev["thread"].as_i64().unwrap_or(-1));
             Task::none()
         }
-        // the talk slice: open the attachment it asked for (`wanted`)
-        "attachment" => Task::none(),
+        "attachment" if mine => talk::on_attachment(cx, ev),
         "contacts" if mine => talk::load_contacts(cx),
         "media" if mine => media::soon(cx),
         "apps" if mine => screen::apps_soon(cx),

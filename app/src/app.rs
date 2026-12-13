@@ -16,7 +16,7 @@ use ewe::prelude::*;
 use ewe::shortcuts::{Shortcut, Shortcuts};
 use ewe::theme::Text as TextClass;
 use ewe::widget::{
-    ToastEvent, app_shell, button, icon_button, modal, spinner, toaster, with_sheet,
+    ToastEvent, app_shell, button, drag_area, icon_button, modal, spinner, toaster, with_sheet,
 };
 use mobile_core::api::{Api, Backend};
 use serde_json::Value;
@@ -369,6 +369,11 @@ impl App for Mobile {
         // the pane's 1px edge takes room in CSS (border-box) and none in
         // iced: the banners and the page start inside it
         let pane = container(pane).padding(ewe::theme::tokens().shape.border_1);
+        // files dropped anywhere on the window go to the phone (the files +
+        // media slice draws App.svelte's veil while they are dragged over)
+        let pane = drag_area::<(), Message>(pane).on_drop_files(|f| {
+            Message::Store(StoreMsg::Files(store::files::Msg::Dropped(f.paths)))
+        });
         let shell = app_shell(rail, pane);
         let layers = match content {
             Content::Page(r) => self.pages.layers(r, &self.cx),

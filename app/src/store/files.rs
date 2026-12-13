@@ -66,6 +66,11 @@ pub enum Msg {
     /// `chooseAndSendFiles()`: ewe's file picker, then send.
     Pick,
     Picked(Result<usize, String>),
+    /// Files dropped on the window (`sendFiles(paths)`): offered to the back
+    /// end first, as the Tauri build's DragDrop handler did — `share_files`
+    /// sends only what was offered.
+    Dropped(Vec<std::path::PathBuf>),
+    Sent(Result<usize, String>),
 }
 
 fn m(msg: Msg) -> Message {
@@ -153,6 +158,28 @@ pub fn update(cx: &mut Cx, msg: Msg) -> Task<Message> {
                 Ok(_) => {}
                 Err(e) => cx.fail(&e, "Couldn’t send those files."),
             }
+            Task::none()
+        }
+        Msg::Dropped(paths) => {
+            // App.svelte took a drop only while `dropping`: the phone in
+            // use and in reach, sharing allowed
+            if paths.is_empty() || !cx.store.usable() || !cx.store.can(&["share"]) {
+                return Task::none();
+            }
+            cx.api.offer(&paths);
+            let list: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
+            let api = cx.api.clone();
+            let device = cx.device_id();
+            Task::perform(async move { api.share_files(&device, &list).await }, |r| {
+                m(Msg::Sent(r))
+            })
+        }
+        Msg::Sent(Ok(n)) => {
+            cx.toast(sending_word(n), Said::Success);
+            Task::none()
+        }
+        Msg::Sent(Err(e)) => {
+            cx.fail(&e, "Couldn’t send those files.");
             Task::none()
         }
     }

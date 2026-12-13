@@ -504,3 +504,41 @@ fn boot_states() {
         );
     }
 }
+
+#[test]
+fn files_dropped_on_the_window_are_offered_then_sent() {
+    use ewe_mobile::store::files;
+    let tap = Tap::new(Demo::for_scene("phone", true));
+    let core = core();
+    let mut run = Runner::new();
+    let mut a = started(&tap, &core, &mut run);
+    tap.take();
+    let drop = |p: &[&str]| {
+        Message::Store(StoreMsg::Files(files::Msg::Dropped(
+            p.iter().map(std::path::PathBuf::from).collect(),
+        )))
+    };
+    run.send(&mut a, &core, drop(&["/home/you/a.jpg", "/home/you/b.pdf"]));
+    run.settle(&mut a, &core, SOON);
+    assert_eq!(
+        *tap.offered.lock().unwrap(),
+        ["/home/you/a.jpg", "/home/you/b.pdf"].map(std::path::PathBuf::from)
+    );
+    assert_eq!(
+        tap.of("share_files"),
+        [json!({ "device": "mock_pixel", "paths": ["/home/you/a.jpg", "/home/you/b.pdf"] })]
+    );
+    assert_eq!(
+        a.cx.said.as_ref().map(|s| s.0.as_str()),
+        Some("Sending 2 files to the phone…")
+    );
+    // out of reach: a drop is not taken (App.svelte's `dropping` was false)
+    let tap = Tap::new(Demo::for_scene("phone-away", true));
+    let mut run = Runner::new();
+    let mut a = started(&tap, &core, &mut run);
+    tap.take();
+    run.send(&mut a, &core, drop(&["/home/you/a.jpg"]));
+    run.settle(&mut a, &core, SOON);
+    assert!(tap.names().is_empty());
+    assert!(tap.offered.lock().unwrap().is_empty());
+}

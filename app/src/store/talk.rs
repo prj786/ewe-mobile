@@ -430,6 +430,12 @@ pub fn on_message(cx: &mut Cx, msg: &Value) -> Task<Message> {
     }
 }
 
+/// `attachment` event: a file the daemon saved for a message (the talk
+/// slice opens the one it asked for — `wanted` — with `open_file`).
+pub fn on_attachment(_cx: &mut Cx, _ev: &Value) -> Task<Message> {
+    Task::none()
+}
+
 /// `threadRemoved` event.
 pub fn on_thread_removed(cx: &mut Cx, thread: i64) {
     let t = &mut cx.store.talk;
