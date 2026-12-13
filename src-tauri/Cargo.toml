@@ -19,22 +19,19 @@ tauri-plugin-single-instance = "2"
 # Open through the portal, so ewe's file picker draws it (ewe RFC-011); the
 # default "gtk3" feature drew GTK's dialog inside this app instead
 tauri-plugin-dialog = { version = "2", default-features = false, features = ["xdg-portal"] }
+# the back end, with no UI toolkit in it (the libewe app builds on it too)
+mobile-core = { path = "../crates/mobile-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
-futures-util = "0.3"
-base64 = "0.22"   # pictures as data: URLs (contact photos, album art, app icons)
-# The phone link: every call to kdeconnectd goes over the session bus. The
-# same zbus (and its default async-io backend) tauri-plugin-single-instance
-# already brings, so nothing new is compiled for it.
-zbus = "5"
 # the web view's leave event (pointer.rs); the gtk that Tauri itself uses
 gtk = "0.18"
 
 # ewe Mobile is a window over KDE Connect's daemon: it owns no connection to
 # the phone, no pairing keys and no state of its own. Everything it does is a
-# D-Bus call the user could make with kdeconnect-cli. No privileged helper,
-# no shell strings.
+# D-Bus call the user could make with kdeconnect-cli (mobile-core's zbus —
+# the same zbus and async-io backend tauri-plugin-single-instance already
+# brings). No privileged helper, no shell strings.
 
 [profile.release]
 codegen-units = 1

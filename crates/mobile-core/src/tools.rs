@@ -66,7 +66,6 @@ pub fn ewe_tool(name: &str) -> Option<PathBuf> {
 /// The DE's live look (the whole user-theme.json): the front end keys its
 /// theme refresh on it, so a scheme or accent picked in ewe Settings reaches
 /// an open window.
-#[tauri::command]
 pub async fn de_prefs() -> Result<Value, String> {
     let p = home().join(".config/quickshell/user-theme.json");
     let Ok(text) = std::fs::read_to_string(&p) else {
@@ -78,7 +77,6 @@ pub async fn de_prefs() -> Result<Value, String> {
 /// The generated tokens for the active look, straight from `ewe-theme show`
 /// — the generator is reused, never reimplemented, so the derivation exists
 /// in one place.
-#[tauri::command]
 pub async fn theme_tokens() -> Result<Value, String> {
     let Some(path) = ewe_tool("ewe-theme") else {
         return Err("ewe-theme is not installed".into());
@@ -209,12 +207,13 @@ pub fn path_of_url(url: &str) -> Option<PathBuf> {
 }
 
 /// `{"ok":true,"name":…}` — what `--version` prints (rule 5: JSON, exit 0).
-pub fn version_json() -> Value {
+/// `version` is the build's own (each build passes its package version).
+pub fn version_json(version: &str) -> Value {
     json!({
         "ok": true,
         "name": "ewe-mobile",
         "product": "ewe Mobile",
-        "version": env!("CARGO_PKG_VERSION"),
+        "version": version,
     })
 }
 

@@ -20,7 +20,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde_json::{json, Value as Json};
-use tauri::State;
 use tokio::sync::OnceCell;
 use zbus::zvariant::{StructureBuilder, Value};
 
@@ -256,18 +255,15 @@ pub async fn status_line() -> Json {
     v
 }
 
-#[tauri::command]
-pub async fn status(link: State<'_, Link>) -> Result<Json, String> {
+pub async fn status(link: &Link) -> Result<Json, String> {
     Ok(status_of(link.bus().await?).await)
 }
 
-#[tauri::command]
-pub async fn daemon_start(link: State<'_, Link>) -> Result<bool, String> {
+pub async fn daemon_start(link: &Link) -> Result<bool, String> {
     Ok(link.bus().await?.start_daemon().await)
 }
 
-#[tauri::command]
-pub async fn devices(link: State<'_, Link>) -> Result<Vec<Json>, String> {
+pub async fn devices(link: &Link) -> Result<Vec<Json>, String> {
     let bus = link.bus().await?;
     if !bus.daemon_running().await {
         return Ok(Vec::new());
@@ -276,8 +272,7 @@ pub async fn devices(link: State<'_, Link>) -> Result<Vec<Json>, String> {
 }
 
 /// Look again: the daemon re-announces itself on every network it is on.
-#[tauri::command]
-pub async fn rescan(link: State<'_, Link>) -> Result<(), String> {
+pub async fn rescan(link: &Link) -> Result<(), String> {
     link.bus()
         .await?
         .call(ROOT, DAEMON, "forceOnNetworkChange", &())
@@ -286,8 +281,7 @@ pub async fn rescan(link: State<'_, Link>) -> Result<(), String> {
 }
 
 /// The name this computer shows on phones.
-#[tauri::command]
-pub async fn set_name(link: State<'_, Link>, name: String) -> Result<(), String> {
+pub async fn set_name(link: &Link, name: String) -> Result<(), String> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > 32 || name.chars().any(char::is_control) {
         return Err("Use a name of 1 to 32 characters.".into());
@@ -299,8 +293,7 @@ pub async fn set_name(link: State<'_, Link>, name: String) -> Result<(), String>
         .map(|_| ())
 }
 
-#[tauri::command]
-pub async fn pair(link: State<'_, Link>, device: String, action: String) -> Result<(), String> {
+pub async fn pair(link: &Link, device: String, action: String) -> Result<(), String> {
     let method = match action.as_str() {
         "request" => "requestPairing",
         "accept" => "acceptPairing",
@@ -316,8 +309,7 @@ pub async fn pair(link: State<'_, Link>, device: String, action: String) -> Resu
 }
 
 /// Every feature both sides support, with whether this computer allows it.
-#[tauri::command]
-pub async fn plugins(link: State<'_, Link>, device: String) -> Result<Vec<Json>, String> {
+pub async fn plugins(link: &Link, device: String) -> Result<Vec<Json>, String> {
     let bus = link.bus().await?;
     let path = dev_path(&device)?;
     let p = bus.get_all(&path, DEVICE).await?;
@@ -335,9 +327,8 @@ pub async fn plugins(link: State<'_, Link>, device: String) -> Result<Vec<Json>,
     Ok(out)
 }
 
-#[tauri::command]
 pub async fn set_plugin(
-    link: State<'_, Link>,
+    link: &Link,
     device: String,
     plugin: String,
     enabled: bool,
@@ -360,8 +351,7 @@ pub async fn set_plugin(
 
 // ── the phone's notifications ───────────────────────────────────────────────
 
-#[tauri::command]
-pub async fn notifications(link: State<'_, Link>, device: String) -> Result<Vec<Json>, String> {
+pub async fn notifications(link: &Link, device: String) -> Result<Vec<Json>, String> {
     notifications_of(link.bus().await?, &device).await
 }
 
@@ -410,12 +400,7 @@ pub async fn notifications_of(bus: &Bus, device: &str) -> Result<Vec<Json>, Stri
     Ok(out)
 }
 
-#[tauri::command]
-pub async fn notification_dismiss(
-    link: State<'_, Link>,
-    device: String,
-    id: String,
-) -> Result<(), String> {
+pub async fn notification_dismiss(link: &Link, device: String, id: String) -> Result<(), String> {
     if !element_ok(&id) {
         return Err("unknown notification".into());
     }
@@ -427,9 +412,8 @@ pub async fn notification_dismiss(
         .map(|_| ())
 }
 
-#[tauri::command]
 pub async fn notification_reply(
-    link: State<'_, Link>,
+    link: &Link,
     device: String,
     reply_id: String,
     text: String,
@@ -534,8 +518,7 @@ async fn cached_threads(bus: &Bus, path: &str) -> Vec<Json> {
 
 /// The newest message of every thread the daemon has cached, and a request
 /// to the phone for the full list — the rest arrive as `message` events.
-#[tauri::command]
-pub async fn conversations(link: State<'_, Link>, device: String) -> Result<Vec<Json>, String> {
+pub async fn conversations(link: &Link, device: String) -> Result<Vec<Json>, String> {
     let bus = link.bus().await?;
     let path = dev_path(&device)?;
     let list = cached_threads(bus, &path).await;
@@ -546,9 +529,8 @@ pub async fn conversations(link: State<'_, Link>, device: String) -> Result<Vec<
 
 /// Ask the phone for messages `start..end` of a thread (newest first); they
 /// arrive as `message` events, then `threadLoaded`.
-#[tauri::command]
 pub async fn conversation_load(
-    link: State<'_, Link>,
+    link: &Link,
     device: String,
     thread: i64,
     start: i32,
@@ -585,9 +567,8 @@ fn address_ok(s: &str) -> bool {
     !t.is_empty() && t.chars().count() <= 64 && !t.chars().any(char::is_control)
 }
 
-#[tauri::command]
 pub async fn send_message(
-    link: State<'_, Link>,
+    link: &Link,
     device: String,
     thread: Option<i64>,
     addresses: Vec<String>,
@@ -645,9 +626,8 @@ pub async fn send_message(
 
 /// Fetch a picture or file of a message from the phone; it arrives as an
 /// `attachment` event with the path the daemon saved it to.
-#[tauri::command]
 pub async fn attachment_fetch(
-    link: State<'_, Link>,
+    link: &Link,
     device: String,
     part: i64,
     uid: String,
@@ -666,7 +646,6 @@ pub async fn attachment_fetch(
 
 // ── contacts ────────────────────────────────────────────────────────────────
 
-#[tauri::command]
 pub async fn contacts(device: String) -> Result<Vec<contacts::Contact>, String> {
     dev_path(&device)?;
     tokio::task::spawn_blocking(move || contacts::load(&contacts::dir_for(&device)))
@@ -674,7 +653,6 @@ pub async fn contacts(device: String) -> Result<Vec<contacts::Contact>, String> 
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
 pub async fn contact_photo(device: String, uid: String) -> Result<String, String> {
     dev_path(&device)?;
     tokio::task::spawn_blocking(move || contacts::load_photo(&contacts::dir_for(&device), &uid))
@@ -683,8 +661,7 @@ pub async fn contact_photo(device: String, uid: String) -> Result<String, String
 }
 
 /// Ask the phone for its address book again; a `contacts` event follows.
-#[tauri::command]
-pub async fn contacts_sync(link: State<'_, Link>, device: String) -> Result<(), String> {
+pub async fn contacts_sync(link: &Link, device: String) -> Result<(), String> {
     let path = format!("{}/contacts", dev_path(&device)?);
     link.bus()
         .await?
@@ -695,8 +672,7 @@ pub async fn contacts_sync(link: State<'_, Link>, device: String) -> Result<(), 
 
 // ── what is playing on the phone ────────────────────────────────────────────
 
-#[tauri::command]
-pub async fn media(link: State<'_, Link>, device: String) -> Result<Json, String> {
+pub async fn media(link: &Link, device: String) -> Result<Json, String> {
     media_of(link.bus().await?, &device).await
 }
 
@@ -723,12 +699,7 @@ pub async fn media_of(bus: &Bus, device: &str) -> Result<Json, String> {
     }))
 }
 
-#[tauri::command]
-pub async fn media_action(
-    link: State<'_, Link>,
-    device: String,
-    action: String,
-) -> Result<(), String> {
+pub async fn media_action(link: &Link, device: String, action: String) -> Result<(), String> {
     if !matches!(
         action.as_str(),
         "Play" | "Pause" | "PlayPause" | "Next" | "Previous" | "Stop"
@@ -744,9 +715,8 @@ pub async fn media_action(
 }
 
 /// `volume` (0–100), `position` (ms) or `player` (one of the player list).
-#[tauri::command]
 pub async fn media_set(
-    link: State<'_, Link>,
+    link: &Link,
     device: String,
     what: String,
     value: Json,
@@ -789,10 +759,9 @@ async fn send_files(bus: &Bus, device: &str, files: Vec<PathBuf>) -> Result<usiz
 }
 
 /// Send the files that were dropped on the window — and only those.
-#[tauri::command]
 pub async fn share_files(
-    link: State<'_, Link>,
-    offered: State<'_, Offered>,
+    link: &Link,
+    offered: &Offered,
     device: String,
     paths: Vec<String>,
 ) -> Result<usize, String> {
@@ -804,29 +773,24 @@ pub async fn share_files(
     send_files(link.bus().await?, &device, files).await
 }
 
+/// The title of the file picker "Send files…" opens (both builds).
+pub const PICK_TITLE: &str = "Send to phone";
+
+/// Where "Send files…" asks which files to send: ewe's file picker through
+/// the portal. The window supplies it (the Tauri build's dialog plugin, the
+/// libewe app's portal call); `None` when the picker was closed without a
+/// choice. What it returns never passes through a page.
+pub type Picker = std::sync::Arc<
+    dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<Vec<PathBuf>>> + Send>>
+        + Send
+        + Sync,
+>;
+
 /// Ask which files to send (ewe's file picker, through the portal) and send
 /// them. 0 when the picker was closed without a choice.
-#[tauri::command]
-pub async fn share_pick(
-    app: tauri::AppHandle,
-    link: State<'_, Link>,
-    device: String,
-) -> Result<usize, String> {
-    use tauri_plugin_dialog::DialogExt;
+pub async fn share_pick(link: &Link, pick: &Picker, device: String) -> Result<usize, String> {
     dev_path(&device)?;
-    let picked = tokio::task::spawn_blocking(move || {
-        app.dialog()
-            .file()
-            .set_title("Send to phone")
-            .blocking_pick_files()
-    })
-    .await
-    .map_err(|e| e.to_string())?;
-    let files: Vec<PathBuf> = picked
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|f| f.into_path().ok())
-        .collect();
+    let files = pick().await.unwrap_or_default();
     if files.is_empty() {
         return Ok(0);
     }
@@ -834,12 +798,7 @@ pub async fn share_pick(
 }
 
 /// Text lands in the phone's clipboard; a link opens in its browser.
-#[tauri::command]
-pub async fn share_text(
-    link: State<'_, Link>,
-    device: String,
-    text: String,
-) -> Result<String, String> {
+pub async fn share_text(link: &Link, device: String, text: String) -> Result<String, String> {
     let t = text.trim();
     if t.is_empty() {
         return Err("Write or paste something first.".into());
@@ -859,8 +818,7 @@ pub async fn share_text(
 
 /// Open the phone's dialler on a number (a `tel:` link through share — the
 /// phone asks before it calls).
-#[tauri::command]
-pub async fn dial(link: State<'_, Link>, device: String, number: String) -> Result<(), String> {
+pub async fn dial(link: &Link, device: String, number: String) -> Result<(), String> {
     if !number_ok(&number) {
         return Err("That doesn’t look like a phone number.".into());
     }
@@ -879,8 +837,7 @@ pub async fn dial(link: State<'_, Link>, device: String, number: String) -> Resu
 
 /// One of the device's simple actions: ring it, ping it, send it this
 /// computer's clipboard.
-#[tauri::command]
-pub async fn act(link: State<'_, Link>, device: String, action: String) -> Result<(), String> {
+pub async fn act(link: &Link, device: String, action: String) -> Result<(), String> {
     let base = dev_path(&device)?;
     let (sub, iface, method) = match action.as_str() {
         "ring" => ("findmyphone", FIND, "ring"),
@@ -905,8 +862,7 @@ fn open_folder(path: &str) -> bool {
     }
 }
 
-#[tauri::command]
-pub async fn storage_state(link: State<'_, Link>, device: String) -> Result<Json, String> {
+pub async fn storage_state(link: &Link, device: String) -> Result<Json, String> {
     let path = format!("{}/sftp", dev_path(&device)?);
     let bus = link.bus().await?;
     let mounted = bus
@@ -919,8 +875,7 @@ pub async fn storage_state(link: State<'_, Link>, device: String) -> Result<Json
 }
 
 /// Mount the phone's storage and open it in ewe Files.
-#[tauri::command]
-pub async fn storage_open(link: State<'_, Link>, device: String) -> Result<String, String> {
+pub async fn storage_open(link: &Link, device: String) -> Result<String, String> {
     if !tools::which("sshfs") {
         return Err(
             "Browsing the phone needs sshfs. Install it with Komble, then try again.".into(),
@@ -977,8 +932,7 @@ pub async fn storage_open(link: State<'_, Link>, device: String) -> Result<Strin
     Ok(target)
 }
 
-#[tauri::command]
-pub async fn storage_close(link: State<'_, Link>, device: String) -> Result<(), String> {
+pub async fn storage_close(link: &Link, device: String) -> Result<(), String> {
     let path = format!("{}/sftp", dev_path(&device)?);
     link.bus()
         .await?
@@ -1044,9 +998,8 @@ pub async fn press(
 }
 
 /// One key: `key` is a KeyboardEvent.key — a character, or a named key.
-#[tauri::command]
 pub async fn key_send(
-    link: State<'_, Link>,
+    link: &Link,
     device: String,
     key: String,
     shift: bool,
@@ -1074,8 +1027,7 @@ pub const TEXT_MAX: usize = 500;
 /// A run of text, typed as one piece (a paste): the phone commits the whole
 /// string at once, so it cannot arrive out of order or half-typed. One line
 /// at a time — a line break is the Enter key, which is `key_send`'s.
-#[tauri::command]
-pub async fn text_send(link: State<'_, Link>, device: String, text: String) -> Result<(), String> {
+pub async fn text_send(link: &Link, device: String, text: String) -> Result<(), String> {
     if text.is_empty() {
         return Ok(());
     }
@@ -1086,8 +1038,7 @@ pub async fn text_send(link: State<'_, Link>, device: String, text: String) -> R
 }
 
 /// Is the phone's KDE Connect keyboard up and taking keys?
-#[tauri::command]
-pub async fn keyboard_state(link: State<'_, Link>, device: String) -> Result<bool, String> {
+pub async fn keyboard_state(link: &Link, device: String) -> Result<bool, String> {
     let path = format!("{}/remotekeyboard", dev_path(&device)?);
     Ok(link
         .bus()
@@ -1111,13 +1062,7 @@ pub async fn point(bus: &Bus, device: &str, dx: i32, dy: i32) -> Result<(), Stri
         .map(|_| ())
 }
 
-#[tauri::command]
-pub async fn pointer_move(
-    link: State<'_, Link>,
-    device: String,
-    dx: i32,
-    dy: i32,
-) -> Result<(), String> {
+pub async fn pointer_move(link: &Link, device: String, dx: i32, dy: i32) -> Result<(), String> {
     point(link.bus().await?, &device, dx, dy).await
 }
 
@@ -1174,9 +1119,8 @@ pub async fn command(
         .map(|_| ())
 }
 
-#[tauri::command]
 pub async fn pointer_do(
-    link: State<'_, Link>,
+    link: &Link,
     device: String,
     action: String,
     dx: Option<f64>,
@@ -1195,12 +1139,7 @@ pub async fn pointer_do(
 // ── opening things on this computer ─────────────────────────────────────────
 
 /// Open a file the daemon reported (a received file, a fetched attachment).
-#[tauri::command]
-pub async fn open_file(
-    allowed: State<'_, Allowed>,
-    path: String,
-    reveal: bool,
-) -> Result<(), String> {
+pub async fn open_file(allowed: &Allowed, path: String, reveal: bool) -> Result<(), String> {
     let p = PathBuf::from(&path);
     if !allowed.has(&p) {
         return Err("That file didn’t come from the phone in this session.".into());
@@ -1226,7 +1165,6 @@ pub async fn open_file(
 }
 
 /// Open a web link from a message in the browser.
-#[tauri::command]
 pub async fn open_link(url: String) -> Result<(), String> {
     let ok = (url.starts_with("https://") || url.starts_with("http://"))
         && url.len() <= 2048
@@ -1341,7 +1279,7 @@ mod tests {
     #[test]
     #[ignore = "needs a running kdeconnectd with a paired, reachable phone"]
     fn live_reads() {
-        tauri::async_runtime::block_on(async {
+        crate::rt::block_on(async {
             let bus = Bus::connect().await.unwrap().passive();
             let st = status_of(&bus).await;
             assert_eq!(st["running"], true, "kdeconnectd is not running");
@@ -1478,7 +1416,7 @@ GLib.MainLoop().run()
             .stdout(Stdio::piped())
             .spawn()
             .expect("python3 with dbus and gi");
-        let heard = tauri::async_runtime::block_on(async {
+        let heard = crate::rt::block_on(async {
             let bus = Bus::connect().await.unwrap().passive();
             for _ in 0..50 {
                 if bus.owner().await.is_some() {
@@ -1493,7 +1431,7 @@ GLib.MainLoop().run()
             let echoes: Arc<Mutex<Vec<Json>>> = Arc::default();
             let sink = echoes.clone();
             let pump_bus = bus.clone();
-            let task = tauri::async_runtime::spawn(async move {
+            let task = crate::rt::spawn(async move {
                 let _ = crate::events::pump(pump_bus, move |ev| {
                     if ev["kind"] == "keyEcho" {
                         sink.lock().unwrap().push(ev);

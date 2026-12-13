@@ -10,3 +10,4 @@ src-tauri/gen/
 pkg/
 *.pkg.tar.*
 *.tar.gz
+/target/

@@ -925,7 +925,7 @@ mod tests {
         );
         let fixture = std::env::var("EWE_MOBILE_FIXTURE").expect("EWE_MOBILE_FIXTURE");
         let trigger_log = std::env::var("EWE_MOBILE_TRIGGER_LOG").expect("EWE_MOBILE_TRIGGER_LOG");
-        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/standin-daemon.py");
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/standin-daemon.py");
         let mut daemon = Command::new("python3")
             .arg(&script)
             .arg(&fixture)
@@ -935,7 +935,7 @@ mod tests {
             .spawn()
             .expect("python3 with dbus and gi");
         let pid = daemon.id();
-        tauri::async_runtime::block_on(async {
+        crate::rt::block_on(async {
             let bus = Bus::connect().await.unwrap().passive();
             for _ in 0..50 {
                 if bus.owner().await.is_some() {
@@ -952,7 +952,7 @@ mod tests {
             let seen: Arc<Mutex<Vec<Json>>> = Arc::default();
             let sink_seen = seen.clone();
             let pump_bus = bus.clone();
-            let task = tauri::async_runtime::spawn(async move {
+            let task = crate::rt::spawn(async move {
                 let _ = crate::events::pump(pump_bus, move |ev| sink_seen.lock().unwrap().push(ev))
                     .await;
             });

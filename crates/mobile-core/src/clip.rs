@@ -26,7 +26,6 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value as Json};
-use tauri::State;
 
 use crate::adb;
 use crate::apps;
@@ -457,31 +456,24 @@ async fn state(
 
 /// Both directions; with the link up, phone → here is granted on the way
 /// when it is missing.
-#[tauri::command]
 pub async fn clipboard_state(
-    link: State<'_, Link>,
-    server: State<'_, adb::Server>,
+    link: &Link,
+    server: &adb::Server,
     device: String,
 ) -> Result<Json, String> {
-    state(&link, &server, &device, false).await
+    state(link, server, &device, false).await
 }
 
 /// "Allow again": grant even when the phone says it has it, and tell the app.
-#[tauri::command]
 pub async fn clipboard_allow(
-    link: State<'_, Link>,
-    server: State<'_, adb::Server>,
+    link: &Link,
+    server: &adb::Server,
     device: String,
 ) -> Result<Json, String> {
-    state(&link, &server, &device, true).await
+    state(link, server, &device, true).await
 }
 
-#[tauri::command]
-pub async fn clipboard_autoshare(
-    link: State<'_, Link>,
-    device: String,
-    on: bool,
-) -> Result<(), String> {
+pub async fn clipboard_autoshare(link: &Link, device: String, on: bool) -> Result<(), String> {
     set_autoshare(link.bus().await?, &device, on).await
 }
 
@@ -595,7 +587,7 @@ mod tests {
         );
         let fixture = std::env::var("EWE_MOBILE_FIXTURE").expect("EWE_MOBILE_FIXTURE");
         let log = std::env::var("EWE_MOBILE_TRIGGER_LOG").expect("EWE_MOBILE_TRIGGER_LOG");
-        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/standin-daemon.py");
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/standin-daemon.py");
         let mut daemon = Command::new("python3")
             .arg(&script)
             .arg(&fixture)
@@ -604,7 +596,7 @@ mod tests {
             .stdout(Stdio::piped())
             .spawn()
             .expect("python3 with dbus and gi");
-        tauri::async_runtime::block_on(async {
+        crate::rt::block_on(async {
             let bus = Bus::connect().await.unwrap().passive();
             for _ in 0..50 {
                 if bus.owner().await.is_some() {

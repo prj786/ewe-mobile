@@ -56,14 +56,14 @@ bad() { echo "FAIL  $1"; fail=1; }
 json() { python3 -I -c 'import json,sys; v=json.loads(sys.stdin.read()); print(eval(sys.argv[1]))' "$1"; }
 
 # ── 1. the Rust side ────────────────────────────────────────────────────────
-if dbus-run-session -- cargo test --manifest-path src-tauri/Cargo.toml private_bus_apps -- --ignored --nocapture 2>&1 | tail -20 | grep -q "test result: ok"; then
+if dbus-run-session -- cargo test -p mobile-core private_bus_apps -- --ignored --nocapture 2>&1 | tail -20 | grep -q "test result: ok"; then
   ok "cargo test private_bus_apps"
 else
   bad "cargo test private_bus_apps"
 fi
 : > "$EWE_MOBILE_TRIGGER_LOG"
 if FAKE_ADB_STATE="$work/adb-state-cargo" FAKE_ADB_LOG="$work/adb-cargo.log" \
-   dbus-run-session -- cargo test --manifest-path src-tauri/Cargo.toml private_bus_clipboard -- --ignored --nocapture > "$work/cargo-clip.log" 2>&1 \
+   dbus-run-session -- cargo test -p mobile-core private_bus_clipboard -- --ignored --nocapture > "$work/cargo-clip.log" 2>&1 \
    && tail -20 "$work/cargo-clip.log" | grep -q "test result: ok. 1 passed"; then
   ok "cargo test private_bus_clipboard"
 else

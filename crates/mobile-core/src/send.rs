@@ -198,10 +198,10 @@ pub fn classify(target: &str, cwd: &Path) -> Target {
 pub fn headless(args: &[String]) -> Option<Json> {
     let before_dashes = || args.iter().take_while(|a| *a != "--");
     if before_dashes().any(|a| is_flag(a, "--send-text")) {
-        return Some(tauri::async_runtime::block_on(send_text_cli(args)));
+        return Some(crate::rt::block_on(send_text_cli(args)));
     }
     if before_dashes().any(|a| is_flag(a, "--send")) {
-        return Some(tauri::async_runtime::block_on(send_cli(args)));
+        return Some(crate::rt::block_on(send_cli(args)));
     }
     None
 }

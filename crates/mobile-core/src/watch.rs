@@ -38,7 +38,6 @@
 use std::time::Duration;
 
 use serde_json::{json, Map, Value as Json};
-use tauri::State;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 use zbus::zvariant::OwnedValue;
@@ -678,10 +677,9 @@ pub async fn otherwise(o: Otherwise) -> Json {
 /// The Media page's **Watch here**. The mirror, when it comes to that, is the
 /// Screen page's own (`screen_start`, default options), so the page lists
 /// and stops it like any other.
-#[tauri::command]
 pub async fn watch_here(
-    link: State<'_, Link>,
-    windows: State<'_, screen::Windows>,
+    link: &Link,
+    windows: &screen::Windows,
     device: String,
 ) -> Result<Json, String> {
     let next = plan(link.bus().await?, Some(&device)).await;
@@ -702,7 +700,7 @@ pub async fn watch_here(
 
 fn watch_here_cli(args: &[String]) -> Json {
     let device = flag_value(args, "--device");
-    let next = tauri::async_runtime::block_on(async {
+    let next = crate::rt::block_on(async {
         match Bus::connect().await {
             Ok(b) => plan(&b.passive(), device.as_deref()).await,
             Err(e) => Next::Done(err("no-device", &e)),
@@ -719,7 +717,7 @@ fn watch_here_cli(args: &[String]) -> Json {
             if mirror.is_some_and(|m| m["ok"] == true) {
                 json!({ "ok": true, "via": "screen" })
             } else {
-                tauri::async_runtime::block_on(otherwise(o))
+                crate::rt::block_on(otherwise(o))
             }
         }
     }
@@ -1107,7 +1105,7 @@ pub fn headless(args: &[String]) -> Option<Json> {
     }
     if has("--watch-on-phone") {
         let device = flag_value(args, "--device");
-        return Some(tauri::async_runtime::block_on(async {
+        return Some(crate::rt::block_on(async {
             match Bus::connect().await {
                 Ok(b) => watch_on_phone(&b.passive(), device.as_deref()).await,
                 Err(e) => err("no-device", &e),
@@ -1121,8 +1119,8 @@ pub fn headless(args: &[String]) -> Option<Json> {
 mod tests {
     use super::*;
 
-    const PAGE: &str = include_str!("../../tests/fixtures/yt-search.html");
-    const PAGE_LOCKUP: &str = include_str!("../../tests/fixtures/yt-search-lockup.html");
+    const PAGE: &str = include_str!("../../../tests/fixtures/yt-search.html");
+    const PAGE_LOCKUP: &str = include_str!("../../../tests/fixtures/yt-search-lockup.html");
 
     fn v(id: &str, title: &str, channel: &str) -> Video {
         Video {
@@ -1185,8 +1183,8 @@ mod tests {
     #[ignore = "fetches YouTube's search page over the network"]
     fn live_search() {
         let title = "Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)";
-        let page = tauri::async_runtime::block_on(fetch(&search_url(title, "Rick Astley")))
-            .expect("the search page");
+        let page =
+            crate::rt::block_on(fetch(&search_url(title, "Rick Astley"))).expect("the search page");
         if let Ok(to) = std::env::var("EWE_MOBILE_YT_SAVE") {
             std::fs::write(to, &page).expect("the copy");
         }

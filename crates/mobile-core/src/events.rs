@@ -9,14 +9,21 @@
 
 use futures_util::StreamExt;
 use serde_json::{json, Value as Json};
-use tauri::{AppHandle, Emitter, Manager};
+use std::sync::Arc;
+
 use zbus::zvariant::Structure;
 
 use crate::bus::{to_json, Bus, ROOT, SERVICE};
 use crate::kdc::{self, Allowed, Link};
 use crate::tools;
 
+/// The event's name in the Tauri build (`listen("kdc", …)` in the page).
 pub const EVENT: &str = "kdc";
+
+/// Where events go: every `{ kind, device, … }` the window gets. The Tauri
+/// build emits them to its web view as `kdc`; the libewe app turns them into
+/// messages.
+pub type Emit = Arc<dyn Fn(Json) + Send + Sync>;
 
 /// `/modules/kdeconnect/devices/<id>/…` → `<id>`.
 fn device_of(path: &str) -> &str {
@@ -187,7 +194,7 @@ pub async fn housekeep(bus: &Bus, device: &str) {
 }
 
 /// The daemon coming and going (first start, a crash, an update).
-async fn owner(app: AppHandle, bus: Bus) -> zbus::Result<()> {
+async fn owner(emit: Emit, bus: Bus) -> zbus::Result<()> {
     let dbus = zbus::fdo::DBusProxy::new(bus.conn()).await?;
     let mut changes = dbus
         .receive_name_owner_changed_with_args(&[(0, SERVICE)])
@@ -195,7 +202,7 @@ async fn owner(app: AppHandle, bus: Bus) -> zbus::Result<()> {
     while let Some(change) = changes.next().await {
         let Ok(args) = change.args() else { continue };
         let running = args.new_owner().is_some();
-        let _ = app.emit(EVENT, json!({ "kind": "daemon", "running": running }));
+        emit(json!({ "kind": "daemon", "running": running }));
     }
     Ok(())
 }
@@ -203,19 +210,21 @@ async fn owner(app: AppHandle, bus: Bus) -> zbus::Result<()> {
 /// Listen for the app's whole life. A session bus that is not there yet is
 /// tried again until it is (the page's own commands report it meanwhile):
 /// a window that came up before its bus must not stay deaf all session.
-pub fn start(app: AppHandle) {
-    tauri::async_runtime::spawn(async move {
+/// Every event goes to `emit`; a file the daemon saved becomes one
+/// `open_file` may open (`allowed`).
+pub fn start(link: Arc<Link>, allowed: Arc<Allowed>, emit: Emit) {
+    crate::rt::spawn(async move {
         let bus = loop {
-            match app.state::<Link>().bus().await {
+            match link.bus().await {
                 Ok(b) => break b.clone(),
                 Err(_) => tokio::time::sleep(std::time::Duration::from_secs(3)).await,
             }
         };
-        let a = app.clone();
+        let e = emit.clone();
         let b = bus.clone();
-        tauri::async_runtime::spawn(async move {
-            if let Err(e) = owner(a, b).await {
-                eprintln!("ewe-mobile: daemon watch ended: {e}");
+        crate::rt::spawn(async move {
+            if let Err(err) = owner(e, b).await {
+                eprintln!("ewe-mobile: daemon watch ended: {err}");
             }
         });
         let keeper = bus.clone();
@@ -227,7 +236,7 @@ pub fn start(app: AppHandle) {
             if kind == "apps" || kind == "devices" {
                 let b = keeper.clone();
                 let dev = ev["device"].as_str().unwrap_or("").to_string();
-                tauri::async_runtime::spawn(async move { housekeep(&b, &dev).await });
+                crate::rt::spawn(async move { housekeep(&b, &dev).await });
             }
             if kind == "attachment" || kind == "received" {
                 let path = ev["path"].as_str().unwrap_or("");
@@ -238,10 +247,10 @@ pub fn start(app: AppHandle) {
                     return;
                 }
                 if !path.is_empty() {
-                    app.state::<Allowed>().allow(path.into());
+                    allowed.allow(path.into());
                 }
             }
-            let _ = app.emit(EVENT, ev);
+            emit(ev);
         };
         if let Err(e) = pump(bus, sink).await {
             eprintln!("ewe-mobile: signal stream ended: {e}");
@@ -265,7 +274,7 @@ mod tests {
     fn live_signals() {
         use std::sync::{Arc, Mutex};
         const CONV: &str = "org.kde.kdeconnect.device.conversations";
-        tauri::async_runtime::block_on(async {
+        crate::rt::block_on(async {
             let bus = Bus::connect().await.unwrap().passive();
             let devs = kdc::devices_of(&bus).await.unwrap();
             let id = devs
@@ -279,7 +288,7 @@ mod tests {
             let seen: Arc<Mutex<Vec<Json>>> = Arc::default();
             let sink_seen = seen.clone();
             let pump_bus = bus.clone();
-            let task = tauri::async_runtime::spawn(async move {
+            let task = crate::rt::spawn(async move {
                 let _ = pump(pump_bus, move |ev| sink_seen.lock().unwrap().push(ev)).await;
             });
             // the match rule must be in place before the phone answers
@@ -388,7 +397,7 @@ GLib.MainLoop().run()
                 .spawn()
                 .expect("python3 with dbus and gi")
         };
-        tauri::async_runtime::block_on(async {
+        crate::rt::block_on(async {
             let bus = Bus::connect().await.unwrap().passive();
             assert!(
                 bus.owner().await.is_none(),
@@ -409,7 +418,7 @@ GLib.MainLoop().run()
 
             let seen: Arc<Mutex<Vec<i64>>> = Arc::default();
             let sink_seen = seen.clone();
-            let task = tauri::async_runtime::spawn(async move {
+            let task = crate::rt::spawn(async move {
                 let _ = pump(bus, move |ev| {
                     if ev["kind"] == "battery" {
                         sink_seen

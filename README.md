@@ -36,19 +36,21 @@ Its page opens this app for everything it has no room for.
 phone ── KDE Connect protocol ── kdeconnectd ── session D-Bus ── ewe-mobile (Rust) ── invoke / events ── the window (Svelte)
 ```
 
-- `src-tauri/src/bus.rs` — the session bus (zbus). A reply becomes JSON once;
+- `crates/mobile-core/src/bus.rs` — the session bus (zbus). A reply becomes JSON once;
   nothing models Qt's types.
-- `src-tauri/src/kdc.rs` — every command the window can run.
-- `src-tauri/src/events.rs` — one match rule for the whole
+- `crates/mobile-core/src/kdc.rs` — every command the window can run.
+- `crates/mobile-core/src/events.rs` — one match rule for the whole
   `/modules/kdeconnect` tree; every signal becomes one `kdc` event.
-- `src-tauri/src/contacts.rs` — the vCards KDE Connect caches in
+- `crates/mobile-core/src/contacts.rs` — the vCards KDE Connect caches in
   `~/.local/share/kpeoplevcard/kdeconnect-<id>/` (vCard 2.1 and 3.0).
-- `src-tauri/src/apps.rs` — the phone's apps: the list the phone sends (C1),
+- `crates/mobile-core/src/apps.rs` — the phone's apps: the list the phone sends (C1),
   checked key by key; the cache every reader shares (C2); the launcher
-  entries (C4). `src-tauri/src/adb.rs` — the debugging link: adb over
-  Wi-Fi, scrcpy's windows. `src-tauri/src/screen.rs` — the two pages'
+  entries (C4). `crates/mobile-core/src/adb.rs` — the debugging link: adb over
+  Wi-Fi, scrcpy's windows. `crates/mobile-core/src/screen.rs` — the two pages'
   commands and the headless verbs (C3). The contracts are
-  `docs/ECOSYSTEM.md`.
+  `docs/ECOSYSTEM.md`. `mobile-core` has no UI toolkit in it: the Tauri
+  build wraps it (`src-tauri/src/commands.rs`) and the libewe port
+  (`app/`, `docs/MOBILE-LIBEWE.md`) builds on it too.
 - `src/lib/state.svelte.js` — the window's reading of the daemon, and its
   actions. Screens are in `src/lib/screens/`.
 - `src/lib/remote.js` — what a press, a drag, a wheel and a key mean on the
@@ -333,7 +335,7 @@ npm install
 npm run tauri dev                 # the real app against your phone
 npm run dev                       # the UI alone: http://localhost:5177/?mock=1#messages
 npm test                          # node: numbers, times, SMS parts, links
-cd src-tauri && cargo test        # Rust: vCards, the message decoder, events, ids
+cargo test -p mobile-core         # Rust: vCards, the message decoder, events, ids
 tests/origin.sh                   # a private bus: only the daemon's signals pass
 tests/remote.sh                   # a private bus: the Remote page's calls, as the daemon gets them
 tests/smoke.sh                    # the built binary's --version / --status / C3 verbs on an empty bus
@@ -342,7 +344,8 @@ tests/apps.sh                     # a private bus: a stand-in daemon serving the
 tests/send.sh                     # a private bus: --send, --send-text, --watch-here, --watch-on-phone and the
                                   #   runcommand entry against stand-ins (daemon, players, curl, ewe-browser);
                                   #   PySide6 reads the runcommand file back
-cargo clippy --all-targets -- -D warnings && cargo fmt --check
+cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --all --check
+(cd src-tauri && cargo clippy --all-targets -- -D warnings)
 ```
 
 Build through the Tauri CLI for anything you run (`npm run tauri build --
@@ -368,9 +371,8 @@ Two tests read the **real** daemon and phone, and are off by default. They
 ask only for what opening the app asks, send nothing, and print counts:
 
 ```
-cd src-tauri
-cargo test live_reads   -- --ignored --nocapture   # device, notifications, threads, contacts, media
-cargo test live_signals -- --ignored --nocapture   # a conversation's messages, as signals
+cargo test -p mobile-core live_reads   -- --ignored --nocapture   # device, notifications, threads, contacts, media
+cargo test -p mobile-core live_signals -- --ignored --nocapture   # a conversation's messages, as signals
 ```
 
 Two more fetch YouTube (nothing is sent anywhere): `cargo test live_search

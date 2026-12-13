@@ -1,0 +1,9 @@
+# ewe Mobile's native side: the Tauri-free back end (crates/mobile-core) and
+# the libewe app (app/, the binary `ewe-mobile-next` until the switch) —
+# docs/MOBILE-LIBEWE.md. src-tauri (the Tauri build, until the switch) is its
+# own package with its own lock and target: the Tauri CLI, the PKGBUILD and
+# tests/*.sh build it from there.
+[workspace]
+resolver = "2"
+members = ["crates/mobile-core"]
+exclude = ["src-tauri"]

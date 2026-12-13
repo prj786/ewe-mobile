@@ -22,23 +22,18 @@
 //!
 //! Every verb prints JSON and exits 0, like every ewe tool; the four of
 //! `docs/ECOSYSTEM.md` C3 open no window and never start kdeconnectd.
+//!
+//! The back end is `mobile-core` (the libewe app builds on it too): the
+//! commands below are thin wrappers (`commands.rs`), the command line is
+//! `mobile_core::launch`.
 
-mod adb;
-mod apps;
-mod bus;
-mod clip;
-mod contacts;
-mod crash;
-mod events;
-mod kdc;
+mod commands;
 mod pointer;
-mod runcommand;
-mod screen;
-mod send;
-mod tools;
-mod watch;
 
 use std::sync::Mutex;
+
+use mobile_core::api::Backend;
+use mobile_core::{crash, events, launch, tools};
 
 use tauri::{
     AppHandle, DragDropEvent, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder,
@@ -47,38 +42,8 @@ use tauri::{
 
 const MAIN: &str = "main";
 
-/// The pages `--page` may name. Public: the shell plugin and other apps open
-/// them, so an id never changes with its label.
-const PAGES: [&str; 10] = [
-    "phone",
-    "messages",
-    "contacts",
-    "notifications",
-    "media",
-    "files",
-    "screen",
-    "apps",
-    "remote",
-    "devices",
-];
-
 /// The page a launch asked for, until the window takes it.
 struct Page(Mutex<Option<String>>);
-
-fn parse_page(args: &[String]) -> Option<String> {
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        let value = if a == "--page" {
-            it.next().map(String::as_str)
-        } else {
-            a.strip_prefix("--page=")
-        };
-        if let Some(v) = value {
-            return PAGES.contains(&v).then(|| v.to_string());
-        }
-    }
-    None
-}
 
 #[tauri::command]
 fn take_page(page: State<'_, Page>) -> Option<String> {
@@ -112,31 +77,20 @@ fn show_main(app: &AppHandle) {
 pub fn run() {
     crash::log_panics();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    // FEATURE-RICH C7/C8 (send.rs, watch.rs) — first: `--send-text` may carry any text
-    if let Some(line) = send::headless(&args).or_else(|| watch::headless(&args)) {
+    // the headless verbs (FEATURE-RICH C7/C8, --version, --status, C3): one
+    // JSON line, no window — mobile_core::launch, shared with the libewe app
+    if let Some(line) = launch::headless(&args, tools::version_json(env!("CARGO_PKG_VERSION"))) {
         println!("{line}");
         return;
     }
-    if args.iter().any(|a| a == "--version" || a == "-V") {
-        println!("{}", tools::version_json());
-        return;
-    }
-    if args.iter().any(|a| a == "--status") {
-        println!("{}", tauri::async_runtime::block_on(kdc::status_line()));
-        return;
-    }
-    if let Some(line) = screen::headless(&args) {
-        println!("{line}");
-        return;
-    }
-    let page = parse_page(&args);
+    let page = launch::page_arg(&args);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             // a second launch (the launcher, the bar's phone glyph) brings
             // the window forward, on the page it named
             let rest: Vec<String> = argv.into_iter().skip(1).collect();
-            if let Some(p) = parse_page(&rest) {
+            if let Some(p) = launch::page_arg(&rest) {
                 if let Ok(mut slot) = app.state::<Page>().0.lock() {
                     *slot = Some(p);
                 }
@@ -145,20 +99,24 @@ pub fn run() {
             show_main(app);
         }))
         .plugin(tauri_plugin_dialog::init())
-        .manage(kdc::Link::default())
-        .manage(kdc::Allowed::default())
-        .manage(kdc::Offered::default())
+        .manage(Backend::default())
         .manage(Page(Mutex::new(page)))
-        .manage(screen::Windows::default())
-        .manage(adb::Server::default())
         // files dropped on the window are the ones `share_files` may send
         .on_window_event(|window, event| {
             if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
-                window.state::<kdc::Offered>().offer(paths);
+                window.state::<Backend>().offered.offer(paths);
             }
         })
         .setup(|app| {
-            events::start(app.handle().clone());
+            let handle = app.handle().clone();
+            let b = app.state::<Backend>();
+            events::start(
+                b.link.clone(),
+                b.allowed.clone(),
+                std::sync::Arc::new(move |ev| {
+                    let _ = handle.emit(events::EVENT, ev);
+                }),
+            );
             show_main(app.handle());
             Ok(())
         })
@@ -166,102 +124,68 @@ pub fn run() {
             // A2: an adb server this app started goes when the window does —
             // unless a scrcpy window of ours still needs it
             if let WindowEvent::Destroyed = event {
-                let app = window.app_handle().clone();
-                if app.state::<adb::Server>().started_here()
-                    && !app.state::<screen::Windows>().any_running()
-                {
-                    tools::spawn_reaped("adb", &["kill-server"]);
-                }
+                window.state::<Backend>().shutdown();
             }
         })
         .invoke_handler(tauri::generate_handler![
             take_page,
-            tools::de_prefs,
-            tools::theme_tokens,
-            kdc::status,
-            kdc::daemon_start,
-            kdc::devices,
-            kdc::rescan,
-            kdc::set_name,
-            kdc::pair,
-            kdc::plugins,
-            kdc::set_plugin,
-            kdc::notifications,
-            kdc::notification_dismiss,
-            kdc::notification_reply,
-            kdc::conversations,
-            kdc::conversation_load,
-            kdc::send_message,
-            kdc::attachment_fetch,
-            kdc::contacts,
-            kdc::contact_photo,
-            kdc::contacts_sync,
-            kdc::media,
-            kdc::media_action,
-            kdc::media_set,
-            watch::watch_here,
-            kdc::share_files,
-            kdc::share_pick,
-            kdc::share_text,
-            kdc::dial,
-            kdc::act,
-            kdc::storage_state,
-            kdc::storage_open,
-            kdc::storage_close,
-            kdc::key_send,
-            kdc::text_send,
-            kdc::keyboard_state,
-            kdc::pointer_move,
-            kdc::pointer_do,
-            kdc::open_file,
-            kdc::open_link,
-            screen::apps,
-            screen::apps_refresh,
-            screen::apps_scrcpy,
-            screen::app_open,
-            screen::launcher_setting,
-            screen::set_launcher_setting,
-            screen::adb_status,
-            screen::adb_services,
-            screen::adb_pair,
-            screen::adb_connect,
-            screen::tools_offer,
-            screen::screen_start,
-            screen::window_stop,
-            screen::windows_state,
-            clip::clipboard_state,
-            clip::clipboard_allow,
-            clip::clipboard_autoshare,
+            commands::de_prefs,
+            commands::theme_tokens,
+            commands::status,
+            commands::daemon_start,
+            commands::devices,
+            commands::rescan,
+            commands::set_name,
+            commands::pair,
+            commands::plugins,
+            commands::set_plugin,
+            commands::notifications,
+            commands::notification_dismiss,
+            commands::notification_reply,
+            commands::conversations,
+            commands::conversation_load,
+            commands::send_message,
+            commands::attachment_fetch,
+            commands::contacts,
+            commands::contact_photo,
+            commands::contacts_sync,
+            commands::media,
+            commands::media_action,
+            commands::media_set,
+            commands::watch_here,
+            commands::share_files,
+            commands::share_pick,
+            commands::share_text,
+            commands::dial,
+            commands::act,
+            commands::storage_state,
+            commands::storage_open,
+            commands::storage_close,
+            commands::key_send,
+            commands::text_send,
+            commands::keyboard_state,
+            commands::pointer_move,
+            commands::pointer_do,
+            commands::open_file,
+            commands::open_link,
+            commands::apps,
+            commands::apps_refresh,
+            commands::apps_scrcpy,
+            commands::app_open,
+            commands::launcher_setting,
+            commands::set_launcher_setting,
+            commands::adb_status,
+            commands::adb_services,
+            commands::adb_pair,
+            commands::adb_connect,
+            commands::tools_offer,
+            commands::screen_start,
+            commands::window_stop,
+            commands::windows_state,
+            commands::clipboard_state,
+            commands::clipboard_allow,
+            commands::clipboard_autoshare,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ewe Mobile");
-}
-
-#[cfg(test)]
-mod tests {
-    use super::parse_page;
-
-    fn args(a: &[&str]) -> Vec<String> {
-        a.iter().map(|s| s.to_string()).collect()
-    }
-
-    #[test]
-    fn the_page_flag() {
-        assert_eq!(
-            parse_page(&args(&["--page", "messages"])).as_deref(),
-            Some("messages")
-        );
-        assert_eq!(
-            parse_page(&args(&["--page=files"])).as_deref(),
-            Some("files")
-        );
-        assert_eq!(
-            parse_page(&args(&["--page", "screen"])).as_deref(),
-            Some("screen")
-        );
-        assert_eq!(parse_page(&args(&["--page=apps"])).as_deref(), Some("apps"));
-        assert_eq!(parse_page(&args(&["--page", "nowhere"])), None);
-        assert_eq!(parse_page(&args(&["--page"])), None);
-        assert_eq!(parse_page(&args(&[])), None);
-    }
 }

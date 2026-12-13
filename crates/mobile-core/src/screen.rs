@@ -14,7 +14,6 @@
 use std::sync::Mutex;
 
 use serde_json::{json, Value as Json};
-use tauri::State;
 
 use crate::adb::{self, ScreenOpts, SCREEN_CLASS};
 use crate::apps;
@@ -186,8 +185,7 @@ fn cache_rows(rows: &[apps::Cached]) -> Json {
 /// The phone's apps: live from the phone when it is in reach and runs ewe
 /// Mobile (writing C2 and C4 on the way), else from the cache. Icons as
 /// `data:` URLs for the page.
-#[tauri::command]
-pub async fn apps(link: State<'_, Link>, device: String) -> Result<Json, String> {
+pub async fn apps(link: &Link, device: String) -> Result<Json, String> {
     let bus = link.bus().await?;
     let (id, name, reachable) = pick_device(bus, Some(&device)).await.map_err(|(_, m)| m)?;
     let (source, rows, updated) = apps::sync(bus, &id, &name, reachable).await;
@@ -199,19 +197,13 @@ pub async fn apps(link: State<'_, Link>, device: String) -> Result<Json, String>
 }
 
 /// Ask the phone for its list again.
-#[tauri::command]
-pub async fn apps_refresh(link: State<'_, Link>, device: String) -> Result<(), String> {
+pub async fn apps_refresh(link: &Link, device: String) -> Result<(), String> {
     apps::trigger(link.bus().await?, &device, "ewe:refresh").await
 }
 
 /// The fallback list, from `scrcpy --list-apps` (12.5 s a call, so it is
 /// kept in the device's cache folder for a day unless `refresh`).
-#[tauri::command]
-pub async fn apps_scrcpy(
-    link: State<'_, Link>,
-    device: String,
-    refresh: bool,
-) -> Result<Json, String> {
+pub async fn apps_scrcpy(link: &Link, device: String, refresh: bool) -> Result<Json, String> {
     let bus = link.bus().await?;
     let (id, name, _) = pick_device(bus, Some(&device)).await.map_err(|(_, m)| m)?;
     let file = apps::device_dir(&apps::cache_base(), &id)
@@ -245,11 +237,10 @@ pub async fn apps_scrcpy(
 /// connected, else phone). `opts`: the Screen page's options, for a mirror
 /// opened for the app. Answers `{ where: here | phone, mirror: opened |
 /// focused | running | null }`.
-#[tauri::command]
 pub async fn app_open(
-    link: State<'_, Link>,
-    windows: State<'_, Windows>,
-    server: State<'_, adb::Server>,
+    link: &Link,
+    windows: &Windows,
+    server: &adb::Server,
     device: String,
     package: String,
     r#where: String,
@@ -285,7 +276,7 @@ pub async fn app_open(
 fn grant_later(bus: &Bus, device: &str, serial: String) {
     let bus = bus.clone();
     let device = device.to_string();
-    tauri::async_runtime::spawn(async move {
+    crate::rt::spawn(async move {
         clip::ensure_once(&bus, &device, &serial).await;
     });
 }
@@ -410,14 +401,12 @@ async fn open_app(
     })
 }
 
-#[tauri::command]
 pub async fn launcher_setting() -> bool {
     apps::launcher_setting().await
 }
 
 /// Flip "Show the phone's apps in the launcher" and rewrite every entry.
-#[tauri::command]
-pub async fn set_launcher_setting(link: State<'_, Link>, on: bool) -> Result<(), String> {
+pub async fn set_launcher_setting(link: &Link, on: bool) -> Result<(), String> {
     apps::set_launcher_setting(on).await?;
     let bus = link.bus().await?;
     if let Ok(list) = kdc::devices_of(bus).await {
@@ -434,12 +423,7 @@ pub async fn set_launcher_setting(link: State<'_, Link>, on: bool) -> Result<(),
 
 // ── the Screen page ─────────────────────────────────────────────────────────
 
-#[tauri::command]
-pub async fn adb_status(
-    link: State<'_, Link>,
-    server: State<'_, adb::Server>,
-    device: String,
-) -> Result<Json, String> {
+pub async fn adb_status(link: &Link, server: &adb::Server, device: String) -> Result<Json, String> {
     let bus = link.bus().await?;
     server.ensure().await;
     let name = pick_device(bus, Some(&device))
@@ -449,33 +433,28 @@ pub async fn adb_status(
     Ok(adb::status(&name).await)
 }
 
-#[tauri::command]
 pub async fn adb_services() -> Result<Vec<adb::Service>, String> {
     adb::services().await
 }
 
-#[tauri::command]
 pub async fn adb_pair(host: String, port: u16, code: String) -> Result<String, String> {
     adb::pair(&host, port, &code).await
 }
 
-#[tauri::command]
 pub async fn adb_connect(host: String, port: u16) -> Result<(), String> {
     adb::connect(&host, port).await
 }
 
 /// Komble, on the package that is missing. False: no Komble either.
-#[tauri::command]
 pub async fn tools_offer() -> bool {
     adb::offer_tools(&adb::tools())
 }
 
 /// Mirror the screen — or bring the mirror that is up forward. Answers how
 /// (`opened` | `focused` | `running`).
-#[tauri::command]
 pub async fn screen_start(
-    link: State<'_, Link>,
-    windows: State<'_, Windows>,
+    link: &Link,
+    windows: &Windows,
     device: String,
     opts: ScreenOpts,
 ) -> Result<String, String> {
@@ -494,9 +473,8 @@ pub async fn screen_start(
 
 /// Stop a mirror (this phone's when `serial` is given: the adb serial the
 /// page knows).
-#[tauri::command]
 pub async fn window_stop(
-    windows: State<'_, Windows>,
+    windows: &Windows,
     class: String,
     serial: Option<String>,
 ) -> Result<bool, String> {
@@ -504,8 +482,7 @@ pub async fn window_stop(
 }
 
 /// Which scrcpy windows of ours are up, and which just ended (with words).
-#[tauri::command]
-pub async fn windows_state(windows: State<'_, Windows>) -> Result<Json, String> {
+pub async fn windows_state(windows: &Windows) -> Result<Json, String> {
     Ok(windows.state())
 }
 
@@ -533,7 +510,7 @@ pub fn headless(args: &[String]) -> Option<Json> {
     if !(has("--apps") || has("--open-app") || has("--screen") || has("--adb-status")) {
         return None;
     }
-    Some(tauri::async_runtime::block_on(run(args)))
+    Some(crate::rt::block_on(run(args)))
 }
 
 async fn run(args: &[String]) -> Json {
