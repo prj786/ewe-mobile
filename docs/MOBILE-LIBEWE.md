@@ -289,7 +289,8 @@ Tauri drag-drop plumbing becomes libewe's file drop.
 S=<scratch folder>      # ref/ new/ side/ theme-dark/ theme-light/ (XDG_CONFIG_HOMEs) perf-home/
 npm ci                  # Vite + the page, for the dev mock (node_modules stays in the worktree)
 # the old page (feat/feature-rich) from the dev mock in WebKitGTK, headless, both themes
-# (~25 min under load: one cage per theme, side by side). .dev-mock/ is made on the first run
+# (16 min on 2026-12-13, a median 4.8 s a shot: one cage per theme, side by side; the clock is
+# held, so two runs give the same pixels). .dev-mock/ is made on the first run
 # from the ewe checkout beside this repo (EWE_DIR=… names another): `ewe-theme show ewe` for
 # Ewe Dark / Light, and both with every accessibility mode on.
 scripts/mock-shots.sh $S/ref
