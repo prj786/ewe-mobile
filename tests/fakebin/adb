@@ -1,7 +1,16 @@
 #!/usr/bin/env bash
 # A stand-in adb for tests: answers like adb 37 for one phone in reach,
-# paired and connected; records every call. FAKE_ADB_LOG names the log.
+# paired and connected, running ewe Mobile for Android (debug build); records
+# every call. FAKE_ADB_LOG names the log; FAKE_ADB_STATE a folder where the
+# grants it was given are kept (C9), so a second look sees them.
+#
+#   FAKE_ADB_ASLEEP=1   the phone is asleep on the desk (locked)
+#   FAKE_ADB_NO_EWE=1   the phone runs no ewe Mobile for Android
+#   FAKE_ADB_DENY=1     the phone takes no grant
+#   FAKE_ADB_DROP=1     the link is gone: every `-s … shell` fails as adb does
+#   FAKE_ADB_SLOW_DUMPSYS=<s>  `dumpsys package` takes that long (a slow phone)
 echo "adb $*" >> "${FAKE_ADB_LOG:-/dev/null}"
+state="${FAKE_ADB_STATE:-}"
 case "$1" in
   mdns)
     printf 'List of discovered mdns services\n'
@@ -18,12 +27,49 @@ case "$1" in
   start-server) echo "* daemon started successfully" >&2 ;;
   kill-server) ;;
   -s)
-    # adb -s <serial> shell …: the screen-state question and the wake key.
-    # FAKE_ADB_ASLEEP=1 answers like the owner's phone asleep on the desk.
-    if [ "$3" = shell ] && [ "$4" = "dumpsys power | grep mWakefulness=; dumpsys window | grep isKeyguardShowing" ]; then
-      if [ -n "${FAKE_ADB_ASLEEP:-}" ]; then printf '  mWakefulness=Dozing\n    isKeyguardShowing=true\n'
-      else printf '  mWakefulness=Awake\n    isKeyguardShowing=false\n'; fi
-    fi ;;
+    # adb -s <serial> shell …: adb joins the words into one line for the
+    # phone's sh, so the line is what is matched here
+    serial="$2"
+    shift 2
+    if [ -n "${FAKE_ADB_DROP:-}" ]; then echo "error: device '$serial' not found" >&2; exit 1; fi
+    [ "$1" = shell ] || { echo "fake adb: $*" >&2; exit 0; }
+    shift
+    line="$*"
+    app=io.github.prj786.ewemobile.debug
+    case "$line" in
+      "dumpsys power | grep mWakefulness=; dumpsys window | grep isKeyguardShowing")
+        if [ -n "${FAKE_ADB_ASLEEP:-}" ]; then printf '  mWakefulness=Dozing\n    isKeyguardShowing=true\n'
+        else printf '  mWakefulness=Awake\n    isKeyguardShowing=false\n'; fi ;;
+      "input keyevent KEYCODE_WAKEUP") ;;
+      "pm list packages io.github.prj786.ewemobile")
+        [ -n "${FAKE_ADB_NO_EWE:-}" ] || printf 'package:%s\n' "$app" ;;
+      "dumpsys package $app")
+        [ -n "${FAKE_ADB_SLOW_DUMPSYS:-}" ] && sleep "$FAKE_ADB_SLOW_DUMPSYS"
+        printf 'Packages:\n  Package [%s] (1a2b3c):\n    requested permissions:\n      android.permission.READ_LOGS\n' "$app"
+        if [ -n "$state" ] && [ -e "$state/read_logs" ]; then g=true; else g=false; fi
+        printf '    install permissions:\n      android.permission.READ_LOGS: granted=%s\n' "$g" ;;
+      "appops get $app SYSTEM_ALERT_WINDOW")
+        if [ -n "$state" ] && [ -e "$state/overlay" ]; then echo "SYSTEM_ALERT_WINDOW: allow; time=+3s ago"; else echo "No operations."; fi ;;
+      "pm grant $app android.permission.READ_LOGS")
+        [ -n "${FAKE_ADB_DENY:-}" ] || { [ -n "$state" ] && touch "$state/read_logs"; } ;;
+      "appops set $app SYSTEM_ALERT_WINDOW allow")
+        [ -n "${FAKE_ADB_DENY:-}" ] || { [ -n "$state" ] && touch "$state/overlay"; } ;;
+      "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER "*)
+        pkg="${line##* }"
+        case "$pkg" in
+          com.whatsapp|org.signal|com.google.android.calculator)
+            printf 'priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false\n%s/.Main\n' "$pkg" ;;
+          *) echo "No activity found" ;;
+        esac ;;
+      "am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "*)
+        echo "Starting: Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] cmp=${line##* } }" ;;
+      "monkey -p "*)
+        echo "  bash arg: -p"; echo "** No activities found to run, monkey aborted." ;;
+      "am force-stop"*)
+        # never: Android switches the app's accessibility service off
+        echo "FORBIDDEN am force-stop" >> "${FAKE_ADB_LOG:-/dev/null}"; exit 1 ;;
+      *) echo "fake adb shell: $line" >&2 ;;
+    esac ;;
   *) echo "fake adb: $*" >&2 ;;
 esac
 exit 0

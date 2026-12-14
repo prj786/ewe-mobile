@@ -4,14 +4,14 @@
 # and exit 0 (rule 5), and none of them starts kdeconnectd. tests/apps.sh
 # runs the verbs against a stand-in daemon; here the bus is empty.
 #
-#   tests/smoke.sh [path-to-binary]      default: src-tauri/target/release/ewe-mobile
+#   tests/smoke.sh [path-to-binary]      default: target/release/ewe-mobile
 #
 # `--status` runs on a private session bus (dbus-run-session), so this never
 # talks to — or starts — the daemon of the session that runs the test.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-bin="${1:-src-tauri/target/release/ewe-mobile}"
-[ -x "$bin" ] || { echo "no binary at $bin — build it with: npm run tauri build -- --no-bundle" >&2; exit 2; }
+bin="${1:-target/release/ewe-mobile}"
+[ -x "$bin" ] || { echo "no binary at $bin — build it with: cargo build --release -p ewe-mobile" >&2; exit 2; }
 fail=0
 ok()   { echo "ok    $1"; }
 bad()  { echo "FAIL  $1"; fail=1; }
