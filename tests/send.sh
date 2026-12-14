@@ -273,7 +273,9 @@ for c in send wh-yt wop-browser rc-first; do
   [ "$(cat "$work/out/$c.owners")" = 1 ] || bad "$c: owners $(cat "$work/out/$c.owners")"
 done
 ok "the stand-in was the only kdeconnect on each private bus"
-[ "$(ls -A "$(dirname "$rc")")" = config ] && ok "no temp file left beside the runcommand config" || bad "left: $(ls -A "$(dirname "$rc")")"
+# nothing but the config itself (none at all without PySide6: the stock
+# phone's case removed it and the Qt merge, skipped, writes it again)
+[ -z "$(ls -A "$(dirname "$rc")" | grep -vx config)" ] && ok "no temp file left beside the runcommand config" || bad "left: $(ls -A "$(dirname "$rc")")"
 
 [ "$fail" = 0 ] && echo "all good"
 exit $fail
