@@ -17,7 +17,7 @@
 #      mirror's sound buffers (C11), the grant on the way (C9), nothing
 #      started on the real bus.
 #
-#   tests/apps.sh [path-to-binary]      default: src-tauri/target/release/ewe-mobile
+#   tests/apps.sh [path-to-binary]      default: target/release/ewe-mobile
 #
 # Needs dbus-run-session and python's dbus + gi; without them it says so and
 # exits 0. The binary half is skipped when there is no binary.
@@ -25,7 +25,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 command -v dbus-run-session >/dev/null || { echo "skip  no dbus-run-session"; exit 0; }
 python3 -c 'import dbus, gi' 2>/dev/null || { echo "skip  python dbus/gi missing"; exit 0; }
-bin="${1:-src-tauri/target/release/ewe-mobile}"
+bin="${1:-target/release/ewe-mobile}"
 repo="$PWD"
 
 work="$(mktemp -d -t ewe-mobile-apps.XXXXXX)"
@@ -88,7 +88,7 @@ rm -rf "$XDG_CACHE_HOME" "$XDG_CONFIG_HOME"; : > "$EWE_MOBILE_TRIGGER_LOG"
 
 # ── 2. the binary's verbs ───────────────────────────────────────────────────
 if [ ! -x "$bin" ]; then
-  echo "skip  the C3 verbs (no binary at $bin — build it with: npm run tauri build -- --no-bundle)"
+  echo "skip  the C3 verbs (no binary at $bin — build it with: cargo build --release -p ewe-mobile)"
   [ "$fail" = 0 ] && echo "all good"
   exit $fail
 fi

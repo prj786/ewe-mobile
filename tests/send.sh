@@ -11,7 +11,7 @@
 # ~/.config/kdeconnect is never touched. Every call the daemon, a player or
 # a fake got lands in one log, in order.
 #
-#   tests/send.sh [path-to-binary]      default: src-tauri/target/release/ewe-mobile
+#   tests/send.sh [path-to-binary]      default: target/release/ewe-mobile
 #
 # Needs dbus-run-session and python's dbus + gi; PySide6 for the Qt check of
 # the runcommand file (skipped without it). Exits 0 with "skip" otherwise.
@@ -19,8 +19,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 command -v dbus-run-session >/dev/null || { echo "skip  no dbus-run-session"; exit 0; }
 python3 -c 'import dbus, gi' 2>/dev/null || { echo "skip  python dbus/gi missing"; exit 0; }
-bin="${1:-src-tauri/target/release/ewe-mobile}"
-[ -x "$bin" ] || { echo "skip  no binary at $bin — build it with: npm run tauri build -- --no-bundle"; exit 0; }
+bin="${1:-target/release/ewe-mobile}"
+[ -x "$bin" ] || { echo "skip  no binary at $bin — build it with: cargo build --release -p ewe-mobile"; exit 0; }
 bin="$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")"
 repo="$PWD"
 

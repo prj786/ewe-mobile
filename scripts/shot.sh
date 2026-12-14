@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Launch ewe-mobile-next (or any binary) inside a headless cage compositor
+# Launch ewe-mobile (or any binary) inside a headless cage compositor
 # (nothing appears on the real screen), under its own session bus (single
 # instance and KDE Connect never reach the live desktop: a private bus has
 # no kdeconnectd, and EWE_MOBILE_NO_DAEMON=1 keeps the app from starting

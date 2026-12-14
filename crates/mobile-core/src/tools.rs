@@ -1,12 +1,11 @@
-//! Small things the rest leans on: where files live, the ewe tools (the
-//! theme generator), processes started and reaped, pictures as data: URLs.
+//! Small things the rest leans on: where files live, the ewe tools,
+//! processes started and reaped, pictures as data: URLs.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use base64::Engine;
 use serde_json::{json, Value};
-use tokio::process::Command;
 
 pub fn home() -> PathBuf {
     std::env::var_os("HOME")
@@ -61,42 +60,6 @@ pub fn ewe_tool(name: &str) -> Option<PathBuf> {
     candidates.push(h.join(".config/quickshell/../../bin").join(name));
     candidates.push(PathBuf::from("/usr/bin").join(name));
     candidates.into_iter().find(|p| p.is_file())
-}
-
-/// The DE's live look (the whole user-theme.json): the front end keys its
-/// theme refresh on it, so a scheme or accent picked in ewe Settings reaches
-/// an open window.
-pub async fn de_prefs() -> Result<Value, String> {
-    let p = home().join(".config/quickshell/user-theme.json");
-    let Ok(text) = std::fs::read_to_string(&p) else {
-        return Ok(Value::Null);
-    };
-    Ok(serde_json::from_str(&text).unwrap_or(Value::Null))
-}
-
-/// The generated tokens for the active look, straight from `ewe-theme show`
-/// — the generator is reused, never reimplemented, so the derivation exists
-/// in one place.
-pub async fn theme_tokens() -> Result<Value, String> {
-    let Some(path) = ewe_tool("ewe-theme") else {
-        return Err("ewe-theme is not installed".into());
-    };
-    let out = Command::new("python3")
-        .arg(&path)
-        .args(["show", "ewe"])
-        .env("LANG", "C")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-        .await
-        .map_err(|e| format!("ewe-theme: {e}"))?;
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    Ok(stdout
-        .lines()
-        .rev()
-        .find_map(|l| serde_json::from_str::<Value>(l).ok())
-        .unwrap_or(Value::Null))
 }
 
 /// What kind of picture these bytes are, by their first bytes.

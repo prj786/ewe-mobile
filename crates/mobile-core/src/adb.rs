@@ -623,15 +623,6 @@ fn title_ok(t: &str) -> String {
     }
 }
 
-/// Arguments for the mirrored screen (its class is set by `SDL_APP_ID`, not
-/// an argument — see `spawn`). Kept for callers that open the bare mirror
-/// themselves (`--watch-here`'s fallback); `screen::show_mirror` is the way
-/// that also brings an open one forward.
-#[allow(dead_code)]
-pub fn screen_args(serial: &str, title: &str, o: &ScreenOpts) -> Vec<String> {
-    mirror_args(serial, title, o, None)
-}
-
 /// The mirror, optionally starting one app on the phone's screen as it
 /// opens (`--start-app=<package>`, no `+`: an app already open there is
 /// brought forward, never force-stopped). Never `--no-clipboard-autosync`:
@@ -1135,6 +1126,12 @@ pub async fn list_apps(serial: &str) -> Result<Vec<(String, String, bool)>, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The bare mirror's arguments (the Tauri build's `screen_args`, gone at
+    /// 0.3.0-beta): `mirror_args` with no app to start.
+    fn screen_args(serial: &str, title: &str, o: &ScreenOpts) -> Vec<String> {
+        mirror_args(serial, title, o, None)
+    }
 
     #[test]
     fn a_look_asks_whether_adbs_server_listens_before_running_adb() {

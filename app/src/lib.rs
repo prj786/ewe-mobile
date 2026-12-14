@@ -1,5 +1,7 @@
 //! ewe Mobile on libewe (`docs/MOBILE-LIBEWE.md`). The back end is
-//! `mobile-core`; this crate is the window.
+//! `mobile-core`; this crate is the window. The Svelte files the modules
+//! name as their origin (`src/lib/…`, devmock.js, format.js) are the Tauri
+//! build's, in the tag `tauri-final`.
 //!
 //! - [`app`]: the [`Mobile`] app — its [`Message`] tree, `update`, the
 //!   launch, the keys, the boot states, the banners, the `--shot=` scenes.

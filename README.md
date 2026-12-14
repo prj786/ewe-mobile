@@ -26,14 +26,14 @@ plan and the contracts between the pieces: `docs/ECOSYSTEM.md`.
 | **Devices** | Pair and unpair, pick the phone in use, name this computer, switch single features on and off |
 
 Not here, on purpose: the bar's phone glyph and the Quick settings page.
-Those are layer-shell surfaces, which a Tauri window cannot be — they are the
+Those are layer-shell surfaces, which an app window cannot be — they are the
 [`ewe.phone`](https://github.com/prj786/ewe-plugin-phone) plugin, in the shell.
 Its page opens this app for everything it has no room for.
 
 ## How it is built
 
 ```
-phone ── KDE Connect protocol ── kdeconnectd ── session D-Bus ── ewe-mobile (Rust) ── invoke / events ── the window (Svelte)
+phone ── KDE Connect protocol ── kdeconnectd ── session D-Bus ── mobile-core (Rust) ── calls / events ── the window (libewe)
 ```
 
 - `crates/mobile-core/src/bus.rs` — the session bus (zbus). A reply becomes JSON once;
@@ -48,15 +48,15 @@ phone ── KDE Connect protocol ── kdeconnectd ── session D-Bus ──
   entries (C4). `crates/mobile-core/src/adb.rs` — the debugging link: adb over
   Wi-Fi, scrcpy's windows. `crates/mobile-core/src/screen.rs` — the two pages'
   commands and the headless verbs (C3). The contracts are
-  `docs/ECOSYSTEM.md`. `mobile-core` has no UI toolkit in it: the Tauri
-  build wraps it (`src-tauri/src/commands.rs`) and the libewe port
-  (`app/`, `docs/MOBILE-LIBEWE.md`) builds on it too.
-- `src/lib/state.svelte.js` — the window's reading of the daemon, and its
-  actions. Screens are in `src/lib/screens/`.
-- `src/lib/remote.js` — what a press, a drag, a wheel and a key mean on the
-  Remote page, before anything is sent (plain functions; `npm test`).
-- `src/lib/apps.js` — the Apps page's search, letter tiles and the package
-  behind a notification (plain functions; `npm test`).
+  `docs/ECOSYSTEM.md`. `mobile-core` has no UI toolkit in it.
+- `app/` — the window, native on libewe (ewe's toolkit on iced) since
+  0.3.0-beta (`docs/MOBILE-LIBEWE.md`; the Tauri + Svelte build it replaced
+  is the tag `tauri-final`). `app/src/store/` is the window's reading of the
+  daemon and its actions; the pages are in `app/src/pages/`.
+- `app/src/pages/remote/touch.rs` — what a press, a drag, a wheel and a key
+  mean on the Remote page, before anything is sent (plain functions, tested).
+- `app/src/pages/apps.rs` — the Apps page's search, letter tiles and the
+  package behind a notification (plain functions, tested).
 
 ewe Mobile keeps almost nothing: no database, no copy of your messages.
 Close the window and the process ends. What stays: which phone was in use
@@ -331,11 +331,9 @@ ewe-mobile --watch-on-phone [--device <id>]            (what plays here, on the 
 ## Develop
 
 ```
-npm install
-npm run tauri dev                 # the real app against your phone
-npm run dev                       # the UI alone: http://localhost:5177/?mock=1#messages
-npm test                          # node: numbers, times, SMS parts, links
-cargo test -p mobile-core         # Rust: vCards, the message decoder, events, ids
+cargo run --release               # the real app against your phone
+cargo run --release -- --shot=phone   # one scene on the demo's made-up phone (docs/MOBILE-LIBEWE.md)
+PATH=$PWD/tests/fakebin:$PATH cargo test --workspace   # mobile-core and the app: flows, pages, the command line
 tests/origin.sh                   # a private bus: only the daemon's signals pass
 tests/remote.sh                   # a private bus: the Remote page's calls, as the daemon gets them
 tests/smoke.sh                    # the built binary's --version / --status / C3 verbs on an empty bus
@@ -345,27 +343,17 @@ tests/send.sh                     # a private bus: --send, --send-text, --watch-
                                   #   runcommand entry against stand-ins (daemon, players, curl, ewe-browser);
                                   #   PySide6 reads the runcommand file back
 cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --all --check
-(cd src-tauri && cargo clippy --all-targets -- -D warnings)
+(cd app && cargo ewe lint)        # tokens only: libewe's devkit
 ```
 
-Build through the Tauri CLI for anything you run (`npm run tauri build --
---no-bundle` → `src-tauri/target/release/ewe-mobile`): a bare `cargo build`
-bakes the Vite dev URL into the binary.
+The scripts default to `target/release/ewe-mobile` (`cargo build --release
+-p ewe-mobile`); pass another binary as their argument. Always `--release`
+for anything real: the profile is `panic = "abort"`.
 
-The mock (`src/lib/devmock.js`) takes parameters: `scene=welcome|pairing|
-asks|away|empty|nodaemon|two`, `scheme=ewe-dark|ewe-light|a11y`,
-`thread=<1…6>`, `call=1`, `keyboard=1` (the phone takes the pointer and
-keys), `deaf=1` (… but answers no key), `nosshfs=1`,
-`adb=none|tools|seen|pairing|paired|connected` (the debugging link's
-state; `123456` is the code that pairs), `stock=1` (the stock app: no apps
-list), `mirror=1`, `still`, `trace=1` (every command the page sends, on
-the console). Everyone in it is made up.
-
-To look at a page the way Tauri draws it: `npm run dev`, a nested
-compositor (`ewe/.claude/skills/run-ewe/driver.sh up`), then a WebKitGTK
-view of `http://localhost:5177/?mock=1&still&scheme=ewe-light#apps` with
-`WAYLAND_DISPLAY` set to the nested socket, saved through
-`WebKit2.WebView.get_snapshot` (a ten-line Python script).
+The demo (`app/src/demo.rs`, the `--shot=` scenes) is the old dev mock's
+made-up phone; `scripts/shots.sh` shoots every scene in a headless cage and
+`scripts/side.py` puts them beside the Tauri build's (shot from the tag
+`tauri-final`). Everyone in it is made up.
 
 Two tests read the **real** daemon and phone, and are off by default. They
 ask only for what opening the app asks, send nothing, and print counts:
@@ -381,12 +369,12 @@ and `EWE_MOBILE_YT_PAGE=page.html cargo test a_whole_saved_page -- --ignored
 --nocapture` reads a search page saved by hand — for when YouTube changes its
 page again.
 
-`src/tokens.css` and `src/components.css` are copies of `ewe/design/` — never
-edit them here.
+The look is ewe's design system through libewe's tokens — no raw colour,
+size or duration in the app (`cargo ewe lint`).
 
 ## Package
 
-`PKGBUILD` builds the Arch package (Tauri has no pacman bundler); the release
+`PKGBUILD` builds the Arch package (`cargo build --release`); the release
 workflow attaches it to the GitHub release for the `[ewe]` repository to pick
 up. Depends on `kdeconnect` and `sshfs` (KDE Connect mounts the phone's
 storage with it; without it the Files page says what is missing).
@@ -396,4 +384,5 @@ Komble.
 
 ## Licence
 
-MIT. Geist is OFL, Lucide is ISC (licences in `src/assets/`).
+MIT. Geist is OFL, Lucide is ISC (licences in `packaging/licenses/`; libewe
+compiles the faces into the binary).

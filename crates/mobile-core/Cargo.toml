@@ -1,14 +1,14 @@
 [package]
 name = "mobile-core"
-version = "0.2.2-beta"
+version = "0.3.0-beta"
 description = "ewe Mobile's back end over KDE Connect's daemon, adb and scrcpy, with no UI toolkit in it"
 authors = ["scubba"]
 license = "MIT"
 edition = "2021"
 
-# Two builds stand on this crate until the switch: the Tauri app (src-tauri,
-# through thin #[tauri::command] wrappers) and the libewe app (app/). Nothing
-# here knows a window or a web view (docs/MOBILE-LIBEWE.md).
+# The app on libewe (app/) stands on this crate; until 0.3.0-beta the Tauri
+# build did too (the tag `tauri-final`). Nothing here knows a window or a web
+# view (docs/MOBILE-LIBEWE.md).
 #
 # ewe Mobile is a window over KDE Connect's daemon: it owns no connection to
 # the phone, no pairing keys and no state of its own. Everything it does is a

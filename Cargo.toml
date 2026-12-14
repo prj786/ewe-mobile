@@ -1,12 +1,9 @@
-# ewe Mobile's native side: the Tauri-free back end (crates/mobile-core) and
-# the libewe app (app/, the binary `ewe-mobile-next` until the switch) —
-# docs/MOBILE-LIBEWE.md. src-tauri (the Tauri build, until the switch) is its
-# own package with its own lock and target: the Tauri CLI, the PKGBUILD and
-# tests/*.sh build it from there.
+# ewe Mobile: the back end with no UI toolkit in it (crates/mobile-core) and
+# the app on libewe (app/, the binary `ewe-mobile`) — docs/MOBILE-LIBEWE.md.
+# The Tauri build it replaced at 0.3.0-beta is the tag `tauri-final`.
 [workspace]
 resolver = "2"
 members = ["crates/mobile-core", "app"]
-exclude = ["src-tauri"]
 
 # iced's software renderer with libewe's fixes (the clip mask filled once per
 # clip, a shadow clipped to the damage, damage regions merged): libewe carries
@@ -15,7 +12,12 @@ exclude = ["src-tauri"]
 # app/Cargo.toml pins for libewe (Files, Sync, Komble and Settings do the
 # same); without it toasts and menus darken frame by frame.
 [patch.crates-io]
-iced_tiny_skia = { git = "https://github.com/prj786/libewe", rev = "0fa4886d8cf258ae1b685c9a046bfd515d5e91ac" }
+iced_tiny_skia = { git = "https://github.com/prj786/libewe", rev = "ddb04cb4fd30043422001a48ac46e2c2338c9cb1" }
+# Required by libewe: its copy of clipboard_wayland, through which libewe serves
+# iced's text clipboard from its transfer worker, so the app keeps ONE Wayland
+# data device (Hyprland offers drops and the selection to a client's first one
+# only: drops on the window and the rail). Same source and rev as libewe.
+clipboard_wayland = { git = "https://github.com/prj786/libewe", rev = "ddb04cb4fd30043422001a48ac46e2c2338c9cb1" }
 
 [profile.release]
 codegen-units = 1

@@ -1,6 +1,6 @@
 [package]
-name = "ewe-mobile-next"
-version = "0.2.2-beta"
+name = "ewe-mobile"
+version = "0.3.0-beta"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/prj786/ewe-mobile"
@@ -11,15 +11,15 @@ description = "ewe Mobile on libewe"
 name = "ewe_mobile"
 path = "src/lib.rs"
 
-# Until the switch the binary = App::ID = the Wayland app id = the
-# single-instance bus name (org.ewe.ewe_mobile_next) is `ewe-mobile-next`, so
-# it never takes the installed ewe Mobile's name (docs/MOBILE-LIBEWE.md).
+# The binary = App::ID = the Wayland app id (StartupWMClass=ewe-mobile) = the
+# single-instance bus name (org.ewe.ewe_mobile) = the state folder and a
+# panic's journal tag: `ewe-mobile` (docs/MOBILE-LIBEWE.md).
 [[bin]]
-name = "ewe-mobile-next"
+name = "ewe-mobile"
 path = "src/main.rs"
 
 [dependencies]
-libewe = { git = "https://github.com/prj786/libewe", rev = "0fa4886d8cf258ae1b685c9a046bfd515d5e91ac" }
+libewe = { git = "https://github.com/prj786/libewe", rev = "ddb04cb4fd30043422001a48ac46e2c2338c9cb1" }
 mobile-core = { path = "../crates/mobile-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -36,6 +36,6 @@ jiff = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 
 [dev-dependencies]
-libewe = { git = "https://github.com/prj786/libewe", rev = "0fa4886d8cf258ae1b685c9a046bfd515d5e91ac", features = ["test-utils"] }
+libewe = { git = "https://github.com/prj786/libewe", rev = "ddb04cb4fd30043422001a48ac46e2c2338c9cb1", features = ["test-utils"] }
 iced_runtime = "0.14"
 tokio = { version = "1", features = ["rt", "time", "test-util"] }

@@ -255,9 +255,11 @@ pub enum Content {
 
 impl App for Mobile {
     type Message = Message;
-    /// The binary, the Wayland app id, the bus name and the journal tag —
-    /// `ewe-mobile-next` until the switch (then `ewe-mobile`).
-    const ID: &'static str = "ewe-mobile-next";
+    /// The binary, the Wayland app id (`StartupWMClass=ewe-mobile`), the bus
+    /// name (org.ewe.ewe_mobile), the state folder
+    /// (`$XDG_STATE_HOME/ewe-mobile/`) and the journal tag of a panic
+    /// (`journalctl -t ewe-mobile -p crit`).
+    const ID: &'static str = "ewe-mobile";
     const NAME: &'static str = "ewe Mobile";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 

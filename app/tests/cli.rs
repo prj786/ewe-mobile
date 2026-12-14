@@ -20,7 +20,7 @@ fn run(args: &[&str]) -> (Value, usize, i32) {
     std::fs::create_dir_all(&tmp).unwrap();
     let fakebin = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/fakebin");
     let path = format!("{}:/usr/bin:/bin", fakebin.display());
-    let out = Command::new(env!("CARGO_BIN_EXE_ewe-mobile-next"))
+    let out = Command::new(env!("CARGO_BIN_EXE_ewe-mobile"))
         .args(args)
         .env_clear()
         .env("PATH", path)
