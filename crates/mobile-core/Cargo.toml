@@ -1,6 +1,6 @@
 [package]
 name = "mobile-core"
-version = "0.3.0-beta"
+version = "0.3.1-beta"
 description = "ewe Mobile's back end over KDE Connect's daemon, adb and scrcpy, with no UI toolkit in it"
 authors = ["scubba"]
 license = "MIT"
