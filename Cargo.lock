@@ -1047,7 +1047,7 @@ dependencies = [
 
 [[package]]
 name = "ewe-mobile"
-version = "0.3.0-beta"
+version = "0.3.1-beta"
 dependencies = [
  "base64",
  "iced_runtime",
@@ -2647,7 +2647,7 @@ dependencies = [
 
 [[package]]
 name = "mobile-core"
-version = "0.3.0-beta"
+version = "0.3.1-beta"
 dependencies = [
  "base64",
  "futures-util",
