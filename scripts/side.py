@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Put ewe Mobile's reference shot (the Tauri page from the dev mock,
+"""Put Mobile's reference shot (the Tauri page from the dev mock,
 scripts/mock-shots.sh) and the libewe build's shot of the same scene side by
 side: <folder>/side/<scene>-<theme>.png = ref (left) | new (right), an 8 px
 grey seam between, and below them a diff strip (the pixels that differ by
@@ -16,7 +16,7 @@ cropped to the reference's size from the top left; a narrow scene's width is
 also in its name (<scene>-w700-dark.png). Scenes with a reference and no new
 shot are listed at the end — that list is what is left to port.
 
-ewe Settings' side.py (ewe-settings, tag tauri-final), unchanged but for the
+Settings' side.py (ewe-settings, tag tauri-final), unchanged but for the
 names.
 """
 import os

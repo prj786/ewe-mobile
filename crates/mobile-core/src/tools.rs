@@ -178,7 +178,7 @@ pub fn version_json(version: &str) -> Value {
     json!({
         "ok": true,
         "name": "ewe-mobile",
-        "product": "ewe Mobile",
+        "product": "Mobile",
         "version": version,
     })
 }

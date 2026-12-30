@@ -7,7 +7,7 @@
 //! "Clipboard both ways" (FEATURE-RICH C9): copy here, paste on the phone —
 //! KDE Connect's auto-share, switchable; copy on the phone, paste here —
 //! Android allows that only to an app a computer has allowed over the
-//! debugging link, which ewe Mobile does by itself once the link is up.
+//! debugging link, which Mobile does by itself once the link is up.
 
 use ewe::iced::widget::{button as iced_button, column, container, row};
 use ewe::prelude::*;
@@ -91,7 +91,7 @@ pub fn actions(cx: &Cx) -> Vec<(&'static str, &'static str, &'static str, &'stat
             "browse",
             "folder-open",
             "Browse its files",
-            "Opens the phone in ewe Files",
+            "Opens the phone in Files",
         ));
     }
     if s.can(&["ping"]) {

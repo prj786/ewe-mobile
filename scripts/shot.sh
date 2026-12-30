@@ -4,8 +4,8 @@
 # instance and KDE Connect never reach the live desktop: a private bus has
 # no kdeconnectd, and EWE_MOBILE_NO_DAEMON=1 keeps the app from starting
 # one), with a given theme, and screenshot it with grim. Prints the RSS/PSS
-# of the app and its helper processes, then closes it. ewe Settings'
-# scripts/shot.sh, for ewe Mobile.
+# of the app and its helper processes, then closes it. Settings'
+# scripts/shot.sh, for Mobile.
 #
 #   HOME=<fixture> scripts/shot.sh <binary> <theme-dir|-> <out.png> [app args…]
 #

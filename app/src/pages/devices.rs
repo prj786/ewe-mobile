@@ -11,7 +11,7 @@ use ewe::iced::widget::{Column, Row as IcedRow, column, container, row, text};
 use ewe::prelude::*;
 use ewe::theme::Text as TextClass;
 use ewe::widget::anchor::Placement;
-use ewe::widget::shell::mark;
+use ewe::widget::app_icon;
 use ewe::widget::{
     Dialog, MenuAt, alert_dialog, button, icon_button, menu, menu_at, menu_item, spinner, switch,
     text_field,
@@ -577,7 +577,7 @@ pub fn view<'a>(st: &'a State, cx: &'a Cx) -> Element<'a, Message> {
                 .first(take_first())
                 .rows(rows)
                 .block(parts::note(
-                    "ewe Mobile uses KDE Connect to talk to the phone. The phone has the same list, for what this computer may do there.",
+                    "Mobile uses KDE Connect to talk to the phone. The phone has the same list, for what this computer may do there.",
                 ))
                 .view(),
         );
@@ -650,9 +650,7 @@ fn welcome_head<'a>(cx: &'a Cx) -> Element<'a, Message> {
     }
     container(
         column![
-            // ewe-mark.svg in text-primary: the bold cut is what reads like
-            // it at 48px (the regular one's strokes fade)
-            mark(s.icon_3xl, true, TextClass::Primary),
+            app_icon("io.github.prj786.ewe-mobile").px(s.icon_3xl),
             container(styled(Type::H1, "Link your phone").class(TextClass::Primary)).padding(
                 Padding {
                     top: s.space_s,

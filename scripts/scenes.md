@@ -1,6 +1,6 @@
-# ewe Mobile — the parity scenes
+# Mobile — the parity scenes
 
-The reference shots of ewe Mobile at `feat/feature-rich` (the Tauri + Svelte app, `src/`) and the
+The reference shots of Mobile at `feat/feature-rich` (the Tauri + Svelte app, `src/`) and the
 parity checklist for the libewe port (`docs/MOBILE-LIBEWE.md`). Every scene below is one state of the
 window. The reference is `scripts/mock-shots.sh <dir>` (the dev mock, `index.html?mock=1`, in
 WebKitGTK, headless), which writes `<dir>/<scene>-dark.png` and `<dir>/<scene>-light.png` (Ewe Dark,
@@ -108,7 +108,7 @@ two side by side and lists the scenes still without a native shot. This file is
 | `files-text-sent` | files | The text sent: the toast “Text sent to the phone’s clipboard” |
 | `files-sent` | files | Two files chosen and sent: the toast “Sending 2 files to the phone…” |
 | `files-connecting` | files | The storage mounting: “Connecting to the phone…”, Open with a spinner |
-| `files-mounted` | files | The storage mounted: “Connected. It shows in ewe Files like any folder.” + Disconnect |
+| `files-mounted` | files | The storage mounted: “Connected. It shows in Files like any folder.” + Disconnect |
 | `files-open-error` | files | Mounting failed: the danger toast with the daemon's reason |
 | `files-nosshfs` | files | sshfs missing: the warning “Browsing needs sshfs”, Open disabled |
 | `files-empty` | files | Nothing received yet (the empty Received) |

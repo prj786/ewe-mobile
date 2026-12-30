@@ -1,5 +1,5 @@
 //! Sending to the phone from anywhere (FEATURE-RICH C7): `--send` and
-//! `--send-text`, what ewe Files, Viewer, Player and the browser run from
+//! `--send-text`, what Files, Viewer, Player and the browser run from
 //! their **Send to <phone>** menu items.
 //!
 //! ```text

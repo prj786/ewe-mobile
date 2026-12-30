@@ -1,6 +1,6 @@
 //! Files (`src/lib/screens/Files.svelte`, and App.svelte's drop veil): both
 //! directions. Send — drop files anywhere on the window or pick them, or hand
-//! over a line of text or a link. Browse — the phone's storage opens in ewe
+//! over a line of text or a link. Browse — the phone's storage opens in
 //! Files like any folder (a mount can take 45 s: Open is busy meanwhile).
 //! Received — what the phone sent while this window was open, one click from
 //! opening.
@@ -212,9 +212,9 @@ pub fn view<'a>(st: &'a State, cx: &'a Cx) -> Element<'a, Message> {
         let desc = if st.busy {
             "Connecting to the phone…"
         } else if st.mounted {
-            "Connected. It shows in ewe Files like any folder."
+            "Connected. It shows in Files like any folder."
         } else {
-            "Opens its photos, downloads and documents in ewe Files."
+            "Opens its photos, downloads and documents in Files."
         };
         let mut r = row_of(format!("Browse {name}"))
             .tile("folder-open")

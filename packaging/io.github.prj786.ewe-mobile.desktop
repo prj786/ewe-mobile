@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=ewe Mobile
+Name=Mobile
 GenericName=Phone
 Comment=Your phone on your desktop: messages, contacts, notifications, media and files
 Exec=ewe-mobile

@@ -185,7 +185,7 @@ fn cache_rows(rows: &[apps::Cached]) -> Json {
 
 // ── the Apps page ───────────────────────────────────────────────────────────
 
-/// The phone's apps: live from the phone when it is in reach and runs ewe
+/// The phone's apps: live from the phone when it is in reach and runs
 /// Mobile (writing C2 and C4 on the way), else from the cache. Icons as
 /// `data:` URLs for the page.
 pub async fn apps(link: &Link, device: String) -> Result<Json, String> {

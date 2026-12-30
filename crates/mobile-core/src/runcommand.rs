@@ -12,7 +12,7 @@
 //! pluginName`, the plugin's id `kdeconnect_runcommand` — the same name its
 //! config folder carries).
 //!
-//! Written whenever ewe Mobile sees a paired phone that runs ewe Mobile for
+//! Written whenever Mobile sees a paired phone that runs ewe Mobile for
 //! Android (C1's `"ewe"` marker, `apps::sync`), like the C4 launcher entries.
 //! A **merge**: every entry that is not ours stays as it was; ours is set;
 //! nothing is written (and no signal sent) when ours is already there.

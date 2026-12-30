@@ -5,7 +5,7 @@
 //! | flag | what | callers |
 //! |---|---|---|
 //! | `--page <id>`, `--page=<id>` | open the window on that page ([`PAGES`]; an unknown id is ignored), also handed to a running window | the `ewe.phone` plugin (bar glyph, Quick settings, dock), the launcher entries |
-//! | `--send <path\|url>… [--device <id>]` | files and links to the phone (`send.rs`, FEATURE-RICH C7) | ewe Files, Viewer, Player, the browser |
+//! | `--send <path\|url>… [--device <id>]` | files and links to the phone (`send.rs`, FEATURE-RICH C7) | Files, Viewer, Player, the browser |
 //! | `--send-text <text> [--device <id>]` | text into the phone's clipboard | the same |
 //! | `--watch-here [--device <id>]` | the phone's video here (`watch.rs`, C8) | the phone's runcommand entry, the plugin |
 //! | `--watch-on-phone [--device <id>]` | what plays here, on the phone | the same |
@@ -199,7 +199,7 @@ mod tests {
         let line = headless(&a(&["--version"]), v.clone()).unwrap();
         assert_eq!(line, v);
         assert_eq!(line["name"], "ewe-mobile");
-        assert_eq!(line["product"], "ewe Mobile");
+        assert_eq!(line["product"], "Mobile");
         assert!(headless(&a(&["--page", "phone"]), v).is_none());
     }
 

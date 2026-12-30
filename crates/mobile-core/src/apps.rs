@@ -131,7 +131,7 @@ pub fn commands_bytes(v: &Json) -> Option<Vec<u8>> {
     }
 }
 
-/// The checked list, or None when this is not ewe Mobile's list (no `"ewe"`
+/// The checked list, or None when this is not Mobile's list (no `"ewe"`
 /// key, `v` < 1, not JSON): a phone running the stock app with its own
 /// commands must never show up as "apps".
 pub fn parse_commands(raw: &[u8]) -> Option<Vec<App>> {
@@ -215,7 +215,7 @@ pub async fn commands_of(bus: &Bus, device: &str) -> Result<Option<Vec<u8>>, Str
     }
 }
 
-/// The phone's apps, live: Some(list) when the device is ewe Mobile and its
+/// The phone's apps, live: Some(list) when the device is Mobile and its
 /// list arrived, None otherwise.
 pub async fn apps_live(bus: &Bus, device: &str) -> Result<Option<Vec<App>>, String> {
     Ok(commands_of(bus, device)

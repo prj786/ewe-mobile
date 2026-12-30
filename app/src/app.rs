@@ -1,4 +1,4 @@
-//! ewe Mobile (App.svelte): the rail and the page on screen, the boot states
+//! Mobile (App.svelte): the rail and the page on screen, the boot states
 //! (connecting, the session failed, KDE Connect missing or not running), the
 //! welcome, a feature turned off, the call and "isn't in reach" banners, the
 //! keys, the toasts, the daemon's events; `--page` (also from a second
@@ -143,7 +143,7 @@ impl Feed {
     }
 }
 
-/// ewe Mobile.
+/// Mobile.
 pub struct Mobile {
     pub cx: Cx,
     pub pages: Pages,
@@ -260,7 +260,7 @@ impl App for Mobile {
     /// (`$XDG_STATE_HOME/ewe-mobile/`) and the journal tag of a panic
     /// (`journalctl -t ewe-mobile -p crit`).
     const ID: &'static str = "ewe-mobile";
-    const NAME: &'static str = "ewe Mobile";
+    const NAME: &'static str = "Mobile";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
     fn settings() -> AppSettings {
@@ -635,7 +635,7 @@ fn state_view<'a>(cx: &'a Cx, c: Content) -> Element<'a, Message> {
         Content::NotInstalled => parts::center(parts::empty(
             "smartphone",
             "KDE Connect isn’t installed",
-            "ewe Mobile talks to the phone through it. Install kdeconnect with Komble, then open ewe Mobile again.",
+            "Mobile talks to the phone through it. Install kdeconnect with Komble, then open Mobile again.",
             None,
             false,
         )),

@@ -1,4 +1,4 @@
-//! ewe Mobile on libewe (`docs/MOBILE-LIBEWE.md`). The headless verbs
+//! Mobile on libewe (`docs/MOBILE-LIBEWE.md`). The headless verbs
 //! (`--send`, `--send-text`, `--watch-here`, `--watch-on-phone`,
 //! `--version`, `--status`, `--apps`, `--open-app`, `--screen`,
 //! `--adb-status`) print one JSON line and exit 0 with no window, exactly as
@@ -10,12 +10,12 @@ fn main() -> ewe::iced::Result {
     ewe_mobile::trace::mark("main");
     let args: Vec<String> = std::env::args().skip(1).collect();
     // before the window, the single instance or the theme: a verb run from
-    // ewe Files' menu must not wait for (or hand its arguments to) a window
+    // Files' menu must not wait for (or hand its arguments to) a window
     if let Some(line) = mobile_core::launch::headless(&args, ewe_mobile::app::version_json()) {
         println!("{line}");
         return Ok(());
     }
-    // The software renderer unless the environment chose one: ewe Files
+    // The software renderer unless the environment chose one: Files
     // measured wgpu at ~250 ms of start-up and ~150 MB of PSS for a window of
     // text and small pictures that tiny-skia draws the same
     // (ewe-apps docs/FILES-LIBEWE.md, "Renderer"). ICED_BACKEND=wgpu turns it on.

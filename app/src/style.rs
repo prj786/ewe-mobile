@@ -1,4 +1,4 @@
-//! The looks of ewe Mobile's stylesheet (`app.css`) no design-system card
+//! The looks of Mobile's stylesheet (`app.css`) no design-system card
 //! has, from tokens only: each a `Button::custom` / `Container::custom` over
 //! the theme's colours and shapes.
 

@@ -12,8 +12,8 @@ use ewe::iced::widget::{Column, button as iced_button, column, container, row, s
 use ewe::iced::{Pixels, widget::Id};
 use ewe::prelude::*;
 use ewe::theme::{Button as BtnClass, Text as TextClass};
+use ewe::widget::app_icon;
 use ewe::widget::paint::{Corner, anchored};
-use ewe::widget::shell::mark;
 use ewe::widget::{badge, ellipsis, tooltip};
 
 use crate::app::Message;
@@ -62,17 +62,17 @@ pub fn view<'a>(cx: &'a Cx, pages: &[Route], compact: bool) -> Element<'a, Messa
     let s = &t.size;
     let mut col = Column::new().spacing(s.space_md).height(Length::Fill);
 
-    // the brand: the bold sheep (its strokes hold at 24px) and the name
+    // the app's icon and its name
     let brand: Element<'a, Message> = if compact {
-        container(mark(s.icon_xl, true, TextClass::Primary))
+        container(app_icon("io.github.prj786.ewe-mobile").px(s.icon_xl))
             .center_x(Length::Fill)
             .center_y(s.control_lg)
             .into()
     } else {
         container(
             row![
-                mark(s.icon_xl, true, TextClass::Primary),
-                styled(Type::H4, "ewe Mobile")
+                app_icon("io.github.prj786.ewe-mobile").px(s.icon_xl),
+                styled(Type::H4, "Mobile")
                     .class(TextClass::Primary)
                     .wrapping(text::Wrapping::None)
             ]
@@ -101,7 +101,7 @@ pub fn view<'a>(cx: &'a Cx, pages: &[Route], compact: bool) -> Element<'a, Messa
     if !compact {
         col = col.push(
             container(
-                text(format!("ewe Mobile {}", env!("CARGO_PKG_VERSION")))
+                text(format!("Mobile {}", env!("CARGO_PKG_VERSION")))
                     .size(s.font_xs)
                     .line_height(Pixels(s.line_xs))
                     .font(ewe::font::MONO)

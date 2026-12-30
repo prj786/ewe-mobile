@@ -452,7 +452,7 @@ pub async fn serial_for(phone_name: &str) -> Result<String, (String, String)> {
         return Ok(st["serial"].as_str().unwrap_or("").to_string());
     }
     if st["paired"].as_bool() != Some(true) {
-        return Err(("adb-not-paired".into(), "This computer isn’t paired with the phone for debugging yet. Open ewe Mobile → Screen to pair.".into()));
+        return Err(("adb-not-paired".into(), "This computer isn’t paired with the phone for debugging yet. Open Mobile → Screen to pair.".into()));
     }
     // paired, not connected: try the connect service once
     if let Some(s) = parse_services_json(&st["services"])
