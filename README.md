@@ -1,12 +1,12 @@
-# ewe Mobile
+# Mobile
 
 Your phone on your desktop: messages, contacts, notifications, what is
 playing, files, its screen, its apps and a remote — one ewe window instead
 of KDE Connect's five.
 
-ewe Mobile is a **window over KDE Connect's daemon**. `kdeconnectd` keeps the
-link to the phone, the pairing keys and the caches; ewe Mobile is everything
-you see of it, drawn with the ewe design system. On the phone, **ewe Mobile for
+Mobile is a **window over KDE Connect's daemon**. `kdeconnectd` keeps the
+link to the phone, the pairing keys and the caches; Mobile is everything
+you see of it, drawn with the ewe design system. On the phone, **Mobile for
 Android** (a fork of KDE Connect's app with ewe's face,
 `prj786/ewe-connector-android`) sends its apps and their icons as well; the
 stock KDE Connect app still works for everything but the Apps page. The
@@ -19,7 +19,7 @@ plan and the contracts between the pieces: `docs/ECOSYSTEM.md`.
 | **Contacts** | The phone's address book: search, message, have the phone dial, copy a number. Readable while the phone is away |
 | **Notifications** | What the phone is showing, by app: dismiss (on the phone too), reply to the ones that take a reply |
 | **Media** | The phone's player: play, pause, skip, seek, volume, which player |
-| **Files** | Send files (drop them anywhere on the window), text and links; browse the phone's storage in ewe Files; open what the phone sent |
+| **Files** | Send files (drop them anywhere on the window), text and links; browse the phone's storage in Files; open what the phone sent |
 | **Screen** | The phone's screen in a window on this computer (scrcpy over adb). Says what it costs first, pairs with the six-digit code once, then one button: Mirror — with the phone's screen off, sound here, quick response, stay awake and a quality pick |
 | **Apps** | The phone's apps with their real icons (from ewe Mobile for Android), kept while the phone is away, search; a click opens an app in the phone's screen window here when the debugging link is up (the window comes forward, or opens with the app in it), else on the phone; a menu offers both. Each app can also sit in the launcher (Super+D) |
 | **Remote** | This computer's mouse and keyboard on the phone: a pad for the pointer (tap, swipe, long-press, turn the page, Back / Home / Recents) and a box that types into the field open on the phone. The phone has to allow it once — see below |
@@ -58,7 +58,7 @@ phone ── KDE Connect protocol ── kdeconnectd ── session D-Bus ──
 - `app/src/pages/apps.rs` — the Apps page's search, letter tiles and the
   package behind a notification (plain functions, tested).
 
-ewe Mobile keeps almost nothing: no database, no copy of your messages.
+Mobile keeps almost nothing: no database, no copy of your messages.
 Close the window and the process ends. What stays: which phone was in use
 and the mirror's options (the webview's local storage), the apps cache in
 `~/.cache/ewe-mobile/<deviceId>/` (C2 — so the dock and the launcher work
@@ -156,7 +156,7 @@ that refuse to run while developer options is on (some do).
 - **C1**: ewe Mobile for Android announces the launchable apps as its
   `remotecommands` command list — a JSON object with an `"ewe"` marker and
   one entry per package (name, base64 PNG launcher icon, `sys`). The stock
-  KDE Connect app sends none: the Apps page says to install ewe Mobile on
+  KDE Connect app sends none: the Apps page says to install Mobile on
   the phone, and with adb connected offers `scrcpy --list-apps` (12.5 s a
   call, so it is cached a day) as a list without icons.
 - **C2**: `$XDG_CACHE_HOME/ewe-mobile/<deviceId>/apps.json` and
@@ -213,7 +213,7 @@ Android 10+ lets no background app read the clipboard, unless it holds
 `READ_LOGS` — which only a computer can grant, over adb. Whenever the
 debugging link is up (the Screen or Phone page sees it, or `--apps`,
 `--screen`, `--open-app` use it — never the status probe `--adb-status`)
-and the grant is missing, ewe Mobile grants it to the ewe Mobile for
+and the grant is missing, Mobile grants it to the Mobile for
 Android id(s) on the phone (`pm list packages`): `pm grant <id>
 android.permission.READ_LOGS` and `appops set <id> SYSTEM_ALERT_WINDOW
 allow`, checked first (`dumpsys package`, `appops get`) and read again
@@ -242,7 +242,7 @@ until it does, a visible phone app also gets a card.
 ewe-mobile                 open the window (a second launch focuses it)
 ewe-mobile --page <id>     … on a page: phone messages contacts notifications media files screen apps remote devices
 ewe-mobile --status        {"ok":true,"installed":…,"running":…,"devices":[…]}   (never starts the daemon)
-ewe-mobile --version       {"ok":true,"name":"ewe-mobile","product":"ewe Mobile","version":"…"}
+ewe-mobile --version       {"ok":true,"name":"ewe-mobile","product":"Mobile","version":"…"}
 
 ewe-mobile --apps [--device <id>]
     {"ok":true,"device":"<id>","deviceName":"Pixel 9 Pro XL","reachable":true,"adb":true,
@@ -319,7 +319,7 @@ ewe-mobile --watch-on-phone [--device <id>]            (what plays here, on the 
   position (YouTube `t=<s>`, Vimeo `#t=<s>s`), then pauses here. Nothing to
   move: the phone is pinged "Nothing on <this PC> can move to the phone".
 - **The phone's own Watch here** runs `--watch-on-phone` through
-  kdeconnectd's runcommand plugin: whenever ewe Mobile sees a paired phone
+  kdeconnectd's runcommand plugin: whenever Mobile sees a paired phone
   running ewe Mobile for Android, it merges the key `ewe-watch-on-phone` into
   `~/.config/kdeconnect/<device>/kdeconnect_runcommand/config` (QSettings INI,
   `@ByteArray(<JSON>)`, written byte for byte as Qt writes it; every other
@@ -385,4 +385,4 @@ Komble.
 ## Licence
 
 MIT. Geist is OFL, Lucide is ISC (licences in `packaging/licenses/`; libewe
-compiles the faces into the binary).
+compiles the faces into the binary). The app icon (`packaging/ewe-mobile.svg`) is from Papirus (GPL-3.0).

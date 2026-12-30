@@ -43,7 +43,7 @@ fn version_is_one_json_line() {
     assert_eq!((lines, code), (1, 0));
     assert_eq!(v["ok"], true);
     assert_eq!(v["name"], "ewe-mobile");
-    assert_eq!(v["product"], "ewe Mobile");
+    assert_eq!(v["product"], "Mobile");
     assert_eq!(v["version"], env!("CARGO_PKG_VERSION"));
     assert!(v["toolkit"].as_str().unwrap_or("").starts_with("libewe "));
     let (w, _, _) = run(&["-V"]);

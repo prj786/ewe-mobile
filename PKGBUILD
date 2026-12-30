@@ -2,7 +2,7 @@
 #
 # ewe-mobile — your phone on your desktop: an ewe window over KDE Connect's
 # daemon, native on libewe (ewe's toolkit) since 0.3.0-beta (the Tauri build
-# is the tag `tauri-final`). Packaged for Arch like ewe Sync, Komble and ewe
+# is the tag `tauri-final`). Packaged for Arch like Sync, Komble and
 # Settings. No privileged helper: everything it does is a D-Bus call on the
 # user's session.
 
@@ -13,10 +13,10 @@ pkgname=ewe-mobile
 # The archive is addressed by the TAG and extracts to <repo>-<tag without the
 # leading v>, so the source URL and the directory below follow _tag, never
 # pkgver. The release workflow rewrites both.
-_tag=v0.3.1-beta
-pkgver=0.3.1beta
+_tag=v0.4.0-beta
+pkgver=0.4.0beta
 pkgrel=1
-pkgdesc="ewe Mobile — your phone on your desktop: messages, contacts, notifications, media and files"
+pkgdesc="Mobile — your phone on your desktop: messages, contacts, notifications, media and files"
 arch=('x86_64' 'aarch64')
 url="https://github.com/prj786/ewe-mobile"
 license=('MIT')
@@ -25,7 +25,7 @@ depends=(
   # winit opens Wayland and xkbcommon with dlopen (no web view, no GTK)
   'wayland'
   'libxkbcommon'
-  # kdeconnectd keeps the link to the phone; ewe Mobile is its window. The
+  # kdeconnectd keeps the link to the phone; Mobile is its window. The
   # package's own apps (kdeconnect-app, -sms, -indicator) come with it and
   # stay out of the way.
   'kdeconnect'
@@ -35,7 +35,7 @@ depends=(
 )
 optdepends=(
   'ewe: the desktop this follows the look of (ewe-theme), and the ewe.phone plugin for the bar'
-  'ewe-apps: ewe Files opens the phone’s storage and shows received files'
+  'ewe-apps: Files opens the phone’s storage and shows received files'
   # the Screen and Apps pages: the phone's screen and its apps in windows
   # here go over adb (Wireless debugging) with scrcpy drawing them. Without
   # them both pages still work as far as the phone alone allows, and offer

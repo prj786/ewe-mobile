@@ -708,7 +708,7 @@ fn the_link<'a>(
         ));
     }
     g.block(parts::note(
-        "Pairing keys stay with adb (`~/.android`), never in ewe’s settings. ewe Mobile only asks for the six digits.",
+        "Pairing keys stay with adb (`~/.android`), never in ewe’s settings. Mobile only asks for the six digits.",
     ))
     .view()
 }

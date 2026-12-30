@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# How fast a build of ewe Mobile paints its window, and how much memory it
+# How fast a build of Mobile paints its window, and how much memory it
 # holds once it has — and after every page has been opened. Works for any
 # binary that opens one window and takes `--page <id>` (the Tauri app,
 # /usr/bin/ewe-mobile, or the libewe one): it only looks at the screen and
-# at /proc. ewe Settings' scripts/measure.sh (ewe-settings, tag tauri-final;
-# Komble's before it), with ewe Mobile's world fenced off.
+# at /proc. Settings' scripts/measure.sh (ewe-settings, tag tauri-final;
+# Komble's before it), with Mobile's world fenced off.
 #
 #   scripts/measure.sh <binary> <xdg-config-dir> [app args…]
 #
@@ -42,7 +42,7 @@
 #     kdeconnect-settings pkexec sudo qs hyprctl systemctl curl xdg-open
 #     ewe-browser ewe-files-app komble notify-send gio — no debugging link,
 #     no adb server (whose mDNS would look for phones), no browser, no shell;
-#   - with the ewe tools ewe Mobile looks up in ~/.config/quickshell/../../bin
+#   - with the ewe tools Mobile looks up in ~/.config/quickshell/../../bin
 #     (= the fixture's bin/) before /usr/bin as Python stand-ins (the app
 #     runs them as `python3 <tool>`): ewe-theme passes `show` and
 #     `scheme list|show` (read-only) to the real one, ewe-conf passes `get`;
@@ -144,7 +144,7 @@ for t in adb scrcpy sshfs kdeconnectd kdeconnect-cli kdeconnect-app kdeconnect-s
   printf '#!/bin/sh\necho "%s: refused in a measurement run" >&2\nexit 1\n' "$t" > "$shims/$t"
   chmod +x "$shims/$t"
 done
-# the ewe tools ewe Mobile looks up in ~/bin first (run as `python3 <tool>`);
+# the ewe tools Mobile looks up in ~/bin first (run as `python3 <tool>`);
 # a verb not on the read-only list is refused
 for t in ewe-theme ewe-conf; do
   cat > "$home/bin/$t" <<PY

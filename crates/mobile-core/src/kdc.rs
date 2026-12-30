@@ -1,4 +1,4 @@
-//! KDE Connect, as ewe Mobile uses it: every command the window can run.
+//! KDE Connect, as Mobile uses it: every command the window can run.
 //!
 //! The daemon (kdeconnectd) owns the link to the phone, the pairing keys and
 //! the caches; this file only asks. Interfaces verified against the running
@@ -887,7 +887,7 @@ pub async fn storage_state(link: &Link, device: String) -> Result<Json, String> 
     Ok(json!({ "mounted": mounted, "sshfs": tools::which("sshfs") }))
 }
 
-/// Mount the phone's storage and open it in ewe Files.
+/// Mount the phone's storage and open it in Files.
 pub async fn storage_open(link: &Link, device: String) -> Result<String, String> {
     if !tools::which("sshfs") {
         return Err(

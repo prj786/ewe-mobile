@@ -451,7 +451,7 @@ fn the_phones_storage_opens_once_and_disconnects() {
     assert!(has(
         &a,
         &core,
-        "Connected. It shows in ewe Files like any folder."
+        "Connected. It shows in Files like any folder."
     ));
     let mut ui = ewe::test::app(&a, &core);
     ui.click_text("Disconnect");
@@ -465,7 +465,7 @@ fn the_phones_storage_opens_once_and_disconnects() {
     assert!(has(
         &a,
         &core,
-        "Opens its photos, downloads and documents in ewe Files."
+        "Opens its photos, downloads and documents in Files."
     ));
 
     // the daemon's reason when it fails
@@ -806,13 +806,13 @@ fn the_files_scenes_set_up_what_the_reference_shows() {
         (
             "files-mounted",
             &[
-                "Connected. It shows in ewe Files like any folder.",
+                "Connected. It shows in Files like any folder.",
                 "Disconnect",
             ],
         ),
         (
             "files-open-error",
-            &["Opens its photos, downloads and documents in ewe Files."],
+            &["Opens its photos, downloads and documents in Files."],
         ),
         ("files-nosshfs", &["Browsing needs sshfs"]),
         ("files-empty", &["Nothing received yet"]),

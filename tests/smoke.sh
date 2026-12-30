@@ -19,7 +19,7 @@ json() { python3 -I -c 'import json,sys; v=json.loads(sys.stdin.read()); print(e
 
 out="$("$bin" --version)" && ok "--version exits 0" || bad "--version exits 0"
 [ "$(printf '%s' "$out" | wc -l)" -eq 0 ] && ok "--version is one line" || bad "--version is one line"
-[ "$(printf '%s' "$out" | json 'v["ok"] and v["name"] == "ewe-mobile" and v["product"] == "ewe Mobile" and bool(v["version"])')" = "True" ] \
+[ "$(printf '%s' "$out" | json 'v["ok"] and v["name"] == "ewe-mobile" and v["product"] == "Mobile" and bool(v["version"])')" = "True" ] \
   && ok "--version names the app" || bad "--version names the app: $out"
 
 if command -v dbus-run-session >/dev/null; then

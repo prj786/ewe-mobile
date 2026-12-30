@@ -84,7 +84,7 @@ class MprisRemote(dbus.service.Object):
 
 
 class Ping(dbus.service.Object):
-    # the daemon also has sendPing() with no argument; ewe Mobile sends text
+    # the daemon also has sendPing() with no argument; Mobile sends text
     @dbus.service.method(PING, in_signature="s", message_keyword="msg")
     def sendPing(self, text, msg=None):
         note(call="sendPing", sig=msg.get_signature(), text=str(text))
@@ -92,7 +92,7 @@ class Ping(dbus.service.Object):
 
 class PhonePlayer(dbus.service.Object):
     """kdeconnectd's copy of the phone's player on this bus — playing, with
-    a URL: if ewe Mobile took it for a PC player, --watch-on-phone would
+    a URL: if Mobile took it for a PC player, --watch-on-phone would
     send the phone its own video."""
 
     @dbus.service.method("org.freedesktop.DBus.Properties", in_signature="s", out_signature="a{sv}")

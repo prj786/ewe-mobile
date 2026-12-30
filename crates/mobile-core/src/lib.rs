@@ -1,4 +1,4 @@
-//! mobile-core — ewe Mobile's back end, with no UI toolkit in it. The app on
+//! mobile-core — Mobile's back end, with no UI toolkit in it. The app on
 //! libewe (`app/`) builds on it, as the Tauri build did until 0.3.0-beta (the
 //! tag `tauri-final`; `docs/MOBILE-LIBEWE.md`).
 //!

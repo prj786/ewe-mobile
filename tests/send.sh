@@ -220,7 +220,7 @@ u='https://www.youtube.com/watch?v=aaaaaaaaaaa&t=61'
   && ok "--watch-on-phone (mpv, a file): no-url, pinged, not paused" || bad "wop-nourl: $(cat "$work/out/wop-nourl.json") $(calls wop-nourl)"
 [ "$(json 'v["error"]=="away"' < "$work/out/wop-away.json")" = True ] && [ -z "$(calls wop-away)" ] && ok "--watch-on-phone, phone away: away, nothing done" || bad "$(cat "$work/out/wop-away.json")"
 
-# ── the runcommand entry (C8): written by --apps for an ewe Mobile phone ────
+# ── the runcommand entry (C8): written by --apps for a phone with ewe Mobile ────
 rc="$XDG_CONFIG_HOME/kdeconnect/abc123/kdeconnect_runcommand/config"
 case_ rc-first '{}' none -- --apps
 [ -f "$rc" ] && ok "--apps wrote the runcommand entry under XDG_CONFIG_HOME" || bad "no $rc"

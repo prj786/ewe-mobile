@@ -1,10 +1,10 @@
-# ewe Mobile — one ecosystem (build plan, 2026-11-26 → weekend)
+# Mobile — one ecosystem (build plan, 2026-11-26 → weekend)
 
 The owner, 2026-11-26: see the phone's screen on the PC and open the phone's
 apps in ewe; an Android app with ewe's own look (minimal, modern, every
 feature KDE Connect has); phone notifications that look like normal ewe
 notifications — no initials — marked so you know they came from the phone;
-no KDE Connect window anywhere, only ewe Mobile; a dock button with the
+no KDE Connect window anywhere, only Mobile; a dock button with the
 phone's files and apps. "Imagine it as one ecosystem."
 
 This file is the plan **and the contracts** every part is built against.
@@ -19,7 +19,7 @@ the how and who.
 | Phone notifications on the PC | the phone app's own icon and name; card outlined in the **accent colour** with a **phone chip** (glyph + phone name) in the header |
 | Stock KDE Connect on the phone | uninstalled over adb **once ewe's build works**; its old entry unpaired on the PC |
 | KDE Connect on the PC | `kdeconnectd` stays as the invisible engine; every KDE Connect window and launcher entry is hidden |
-| Phone apps on the PC | dock popup + ewe Mobile's Apps page + **the launcher** (Super+D), marked as phone apps; an app opened here gets its real icon in the dock and Overview |
+| Phone apps on the PC | dock popup + Mobile's Apps page + **the launcher** (Super+D), marked as phone apps; an app opened here gets its real icon in the dock and Overview |
 | Git | feature branches with local commits; nothing pushed, `main` untouched until the owner says |
 
 ## The picture
@@ -30,7 +30,7 @@ the how and who.
    ├─ EweAppsPlugin: launchable apps + icons, "open <pkg>"      ── B3
    └─ notifications carry the APP icon, never the large icon   ── B3
         │ KDE Connect protocol (TLS, paired)
- PC: kdeconnectd (stock, headless) ── session D-Bus ──┬─ ewe Mobile window (Tauri)   Screen, Apps, …
+ PC: kdeconnectd (stock, headless) ── session D-Bus ──┬─ Mobile window (Tauri)   Screen, Apps, …
                                                       ├─ ewe.phone plugin (shell)    dock button + popup, Mobile page, bar glyph
                                                       └─ ewe shell notifications     phone-styled cards, inline reply
         adb over Wi-Fi (Wireless debugging) ── scrcpy ── phone screen / one app per window
@@ -60,7 +60,7 @@ The phone announces `kdeconnect.runcommand` (out) and
 ```
 
 - One entry per **launchable** app (`ACTION_MAIN` + `CATEGORY_LAUNCHER`),
-  key = package = `command`; ewe Mobile itself is left out. `sys` = system app.
+  key = package = `command`; Mobile itself is left out. `sys` = system app.
 - `icon`: base64 PNG, square, the app's **launcher** icon, 96 px unless that
   pushes the whole list past ~700 KB (then 72 px). Never WebP (the shell
   cannot read it).
@@ -74,7 +74,7 @@ The phone announces `kdeconnect.runcommand` (out) and
     "Open <App>" to tap).
   - `ewe:refresh` → send the list again.
   - every other `ewe:` key is reserved; unknown keys are ignored.
-- On the PC, a device **is ewe Mobile** when
+- On the PC, a device **is Mobile** when
   `/modules/kdeconnect/devices/<id>/remotecommands` exists and its `commands`
   (bytes, UTF-8 JSON) parse with an `"ewe"` key whose `v` ≥ 1. Keys, names and
   icons are strings someone else wrote: validate them (package =
@@ -96,9 +96,9 @@ $XDG_CACHE_HOME/ewe-mobile/<deviceId>/icons/<package>.png
 - Sorted by name (case-insensitive). Written atomically (temp file + rename);
   icons rewritten only when their bytes change. A package that left the list
   loses its icon file.
-- Writers: ewe Mobile (Rust) and the ewe.phone bridge (Python) — whichever
+- Writers: Mobile (Rust) and the ewe.phone bridge (Python) — whichever
   sees `commandsChanged` or starts first. Readers: the dock popup, the
-  launcher entries (C4), ewe Mobile's Apps page. The cache is what makes the
+  launcher entries (C4), Mobile's Apps page. The cache is what makes the
   dock and launcher work while the phone is away (dimmed, "phone not in reach").
 
 ### C3 — `ewe-mobile` command line (JSON, exit 0 — house rule 5)
@@ -124,11 +124,11 @@ they spawn scrcpy detached and return at once. Failures are
 
 ### C4 — phone apps as windows and launcher entries
 
-- ewe Mobile starts scrcpy with `SDL_APP_ID` (scrcpy 5.0.1 is SDL3) so every
+- Mobile starts scrcpy with `SDL_APP_ID` (scrcpy 5.0.1 is SDL3) so every
   window has a stable class:
   - the mirrored screen: `ewe-mobile-screen`, title `<phone name>`
   - one app: `ewe-mobile-app-<package>` (dots kept), title `<App name>`
-- ewe Mobile writes one desktop entry per phone app (from C2):
+- Mobile writes one desktop entry per phone app (from C2):
   `$XDG_DATA_HOME/applications/ewe-mobile-app-<package>.desktop` with
   `Name=<App name>`, `GenericName=On <phone name>`, `Comment=Opens on this PC from your phone`,
   `Icon=<C2 icon path>`, `Exec=ewe-mobile --open-app <package>`,
@@ -167,7 +167,7 @@ component `kdeconnect`). Read from its source
 - other kdeconnectd notifications (pairing request, incoming call, file or
   text received, low battery) come with `appName` "KDE Connect" and desktop
   entry `org.kde.kdeconnect.daemon`; show them as phone cards named
-  **ewe Mobile**, never "KDE Connect".
+  **Mobile**, never "KDE Connect".
 
 The card (owner's pick): header = the phone app's icon (rounded tile) + its
 name + time + a **phone chip** (phone glyph + phone name); title = sender;
@@ -175,7 +175,7 @@ body = text; an inline reply field when offered; **outline in the accent
 colour** (`Theme.accent`, `borderWidth1`, or 2 if 1 reads too faint) instead
 of `borderSubtle`; no picture on the right (the image is the app icon). Groups
 key on phone + app, not "KDE Connect". A click opens
-`ewe-mobile --page notifications` when ewe Mobile is installed. The same
+`ewe-mobile --page notifications` when Mobile is installed. The same
 marking in Quick settings' notification list.
 
 ### C6 — no KDE Connect window anywhere
@@ -186,7 +186,7 @@ marking in Quick settings' notification list.
   `NoDisplay` copy in `~/.local/share/applications` marked
   `X-Ewe-Phone-Hides=…`), reversibly, behind a plugin setting
   `hide_kdeconnect` (default true). Nothing that would open a KDE Connect
-  window is offered by any ewe surface (reply = inline, settings = ewe Mobile).
+  window is offered by any ewe surface (reply = inline, settings = Mobile).
 - Phone: the stock app is uninstalled by the orchestrator once ewe's build
   works (owner's decision); ewe Mobile for Android hides every upstream screen
   behind its own.
@@ -198,9 +198,9 @@ marking in Quick settings' notification list.
 | A1 | **The ewe face** (B2): Compose theme generated from `ewe/design/system/tokens.json`, Geist + Lucide, components, navigation; Home (the computer at a glance + actions), Devices (pair, add by IP, rename), Setup (every permission, restricted settings, local network, accessibility, battery), Settings (per-device features and their options, trusted networks, about); our launcher activity replaces upstream's | `ewe-connector-android` · `b2-ewe-face` | Fable |
 | A3 | **The ewe face, feature screens**: touchpad + keyboard, media (the computer's players), commands, send (files, clipboard, text, link), find/ring, presenter — on A1's kit | same branch, after A1's kit lands | Fable/Sonnet |
 | A2 | **Apps from the phone** (B3): EweAppsPlugin replacing the spike (C1), launch from the background, package-change resends; notifications carry the app icon | `ewe-connector-android` · `b3-apps` (worktree `~/Projects/ewe/.wt/android-b3-apps`) | Sonnet |
-| D1 | **ewe Mobile on the PC**: the adb link (find, pair with the 6-digit code, connect, status), Screen page (mirror in scrcpy's window, options), Apps page (C1/C2: search, grid with icons, open here / on the phone), C3 verbs, C4 windows and launcher entries; polish across the window | `ewe-mobile` · `feat/ecosystem` | Fable |
+| D1 | **Mobile on the PC**: the adb link (find, pair with the 6-digit code, connect, status), Screen page (mirror in scrcpy's window, options), Apps page (C1/C2: search, grid with icons, open here / on the phone), C3 verbs, C4 windows and launcher entries; polish across the window | `ewe-mobile` · `feat/ecosystem` | Fable |
 | S1 | **Phone notifications in the shell** (C5) + the scrcpy window rules (C4) | `ewe` · `feat/phone-notifications` | Sonnet |
-| S2 | **The phone in the dock** (ewe.phone): a `dock-item` + popup — phone header (name, battery, in reach), Apps (search, grid from C2, open here / on phone through C3), Files (mount, quick folders into ewe Files: Camera, Screenshots, Downloads, Documents, Music, Internal storage), Mirror screen, Open ewe Mobile; the bridge reads C1 and writes C2; C6 on the PC | `ewe-plugin-phone` · `feat/dock-apps` | Sonnet |
+| S2 | **The phone in the dock** (ewe.phone): a `dock-item` + popup — phone header (name, battery, in reach), Apps (search, grid from C2, open here / on phone through C3), Files (mount, quick folders into Files: Camera, Screenshots, Downloads, Documents, Music, Internal storage), Mirror screen, Open Mobile; the bridge reads C1 and writes C2; C6 on the PC | `ewe-plugin-phone` · `feat/dock-apps` | Sonnet |
 | O | Orchestration: contracts, reviews, merging A2 → A1, the phone end to end, uninstalling the stock app, vault + RFC status | all | this session |
 
 ### Order
@@ -221,7 +221,7 @@ marking in Quick settings' notification list.
 | A1 + A3 + A2 | **merged** on `b2-ewe-face` (874cdb14): ewe flavor, generated tokens, kit, Home/Devices/Setup/Settings, Remote/Media/Commands/Send/Ring/Presenter, EweAppsPlugin, app icon in notifications. 148 unit tests, lint, token checks green; emulator `ember36` only — **never on the phone yet** | `ewe-connector-android` |
 | A4 | polish pass running (Home duplicate name, Setup density, Devices unpair, Geist Mono, rounded icon mask, one demo mode) | same branch |
 | D1 | done, 3 commits: adb link, Screen + Apps pages, C3 verbs, C4 entries (`X-Eep-Skip=true`), icons on Notifications. Tests green against fakes | `ewe-mobile` · `feat/ecosystem` |
-| S1 | done, 2 commits: phone cards, inline reply, ewe Mobile icon fallback, click → `ewe-mobile --page notifications`, `ewe-mobile-screen` window rule | `ewe` · `feat/phone-notifications` |
+| S1 | done, 2 commits: phone cards, inline reply, Mobile icon fallback, click → `ewe-mobile --page notifications`, `ewe-mobile-screen` window rule | `ewe` · `feat/phone-notifications` |
 | S2 | done, 4 commits, 1.2.0: dock item + popup (Apps, Files), bridge C1→C2, C6 hide (`hide_kdeconnect`), wording. `test.sh` 28/28 | `ewe-plugin-phone` · `feat/dock-apps` |
 | eep | `X-Eep-Skip=true` → no card (66f6f72) | `eep` · `feat/skip-mark` (worktree `.wt/eep-skip`; eep's main checkout has someone else's uncommitted work on `feat/add-appimage-meta` — leave it) |
 
